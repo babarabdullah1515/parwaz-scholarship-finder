@@ -38,6 +38,7 @@ div.stButton > button {border-radius:10px;font-weight:600;}
 """, unsafe_allow_html=True)
 
 DEFAULT_SCHOLARSHIPS = []
+
 DOCS = [
     "CNIC / B-Form", "Recent photograph", "Academic transcripts",
     "Matric certificate", "Intermediate certificate",
@@ -45,22 +46,28 @@ DOCS = [
     "Father / guardian CNIC", "Admission letter",
     "Other documents required by provider"
 ]
+
 DEGREE_LEVELS = ["Bachelors", "Masters", "PhD", "Intermediate", "Diploma"]
+
 FIELDS = [
     "Computer Science / IT", "Engineering", "Medical / Health Sciences",
     "Business", "Social Sciences", "Arts & Humanities",
     "Natural Sciences", "Agriculture", "General"
 ]
+
 PROVINCES = [
     "Punjab", "Sindh", "Khyber Pakhtunkhwa", "Balochistan",
     "Islamabad", "Gilgit-Baltistan", "Azad Jammu & Kashmir"
 ]
+
 TRACKER_STATUSES = ["Not started", "In progress", "Submitted", "Result received"]
+
 
 @st.cache_resource(show_spinner=False)
 def build_faiss_index(texts):
     if not FAISS_AVAILABLE or not texts:
         return None, None
+
     try:
         model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2")
         vectors = np.array(list(model.embed(list(texts))), dtype="float32")
@@ -70,17 +77,22 @@ def build_faiss_index(texts):
     except Exception:
         return None, None
 
+
 def semantic_order(query, scholarships):
     if not query.strip() or not FAISS_AVAILABLE or not scholarships:
         return scholarships, False
+
     texts = [
         " ".join(str(s.get(k, "")) for k in
                  ["name", "provider", "degree_levels", "fields", "description", "eligibility"])
         for s in scholarships
     ]
+
     model, index = build_faiss_index(tuple(texts))
+
     if model is None:
         return scholarships, False
+
     try:
         vector = np.array(list(model.embed([query])), dtype="float32")
         _, ids = index.search(vector, len(scholarships))
@@ -88,24 +100,31 @@ def semantic_order(query, scholarships):
     except Exception:
         return scholarships, False
 
+
 # ----------------------------- SUPABASE --------------------------------
+
 def get_secret(name, default=""):
     try:
         return st.secrets.get(name, default)
     except Exception:
         return os.getenv(name, default)
 
+
 SUPABASE_URL = get_secret("SUPABASE_URL")
 SUPABASE_ANON_KEY = get_secret("SUPABASE_ANON_KEY")
+
 
 def supabase_connection():
     if not SUPABASE_URL or not SUPABASE_ANON_KEY:
         return None
+
     if "supabase_client" not in st.session_state:
         st.session_state.supabase_client = create_client(
             SUPABASE_URL, SUPABASE_ANON_KEY
         )
+
     return st.session_state.supabase_client
+
 
 def clear_user_session():
     for key in [
@@ -114,6 +133,7 @@ def clear_user_session():
     ]:
         st.session_state.pop(key, None)
 
+
 def auth_screen(client):
     st.markdown("""
     <div class="hero">
@@ -121,6 +141,7 @@ def auth_screen(client):
       <p>Your Future. Your Opportunity. | Student account portal</p>
     </div>
     """, unsafe_allow_html=True)
+
     st.subheader("Student account")
     login_tab, signup_tab = st.tabs(["Login", "Create account"])
 
@@ -128,25 +149,33 @@ def auth_screen(client):
         with st.form("student_login_form"):
             email = st.text_input("Email address", key="login_email")
             password = st.text_input("Password", type="password", key="login_password")
-            submitted = st.form_submit_button("Login", type="primary", use_container_width=True)
+            submitted = st.form_submit_button(
+                "Login", type="primary", use_container_width=True
+            )
+
         if submitted:
             if not email.strip() or not password:
                 st.error("Email aur password dono enter karein.")
             else:
                 try:
                     result = client.auth.sign_in_with_password({
-                        "email": email.strip(), "password": password
+                        "email": email.strip(),
+                        "password": password
                     })
+
                     user = result.user
+
                     if user:
                         st.session_state.auth_user = {
-                            "id": str(user.id), "email": user.email or email.strip()
+                            "id": str(user.id),
+                            "email": user.email or email.strip()
                         }
                         st.session_state.user_data_loaded = False
                         st.success("Login successful!")
                         st.rerun()
                     else:
                         st.error("Login nahi ho saka. Details check karein.")
+
                 except Exception as error:
                     st.error(f"Login error: {error}")
 
@@ -154,10 +183,19 @@ def auth_screen(client):
         with st.form("student_signup_form"):
             full_name = st.text_input("Full name")
             email_new = st.text_input("Email address", key="signup_email")
-            password_new = st.text_input("Create password", type="password", key="signup_password")
-            password_again = st.text_input("Confirm password", type="password")
-            agreed = st.checkbox("I agree to use Parwaz and keep my login details private.")
-            create = st.form_submit_button("Create account", type="primary", use_container_width=True)
+            password_new = st.text_input(
+                "Create password", type="password", key="signup_password"
+            )
+            password_again = st.text_input(
+                "Confirm password", type="password"
+            )
+            agreed = st.checkbox(
+                "I agree to use Parwaz and keep my login details private."
+            )
+            create = st.form_submit_button(
+                "Create account", type="primary", use_container_width=True
+            )
+
         if create:
             if not full_name.strip() or not email_new.strip() or not password_new:
                 st.error("Name, email aur password fill karein.")
@@ -174,6 +212,7 @@ def auth_screen(client):
                         "password": password_new,
                         "options": {"data": {"full_name": full_name.strip()}}
                     })
+
                     if result.session and result.user:
                         st.session_state.auth_user = {
                             "id": str(result.user.id),
@@ -187,14 +226,18 @@ def auth_screen(client):
                             "Account request receive ho gayi. Apni email inbox mein Supabase ka "
                             "confirmation link check karein. Email confirm karne ke baad Login karein."
                         )
+
                 except Exception as error:
                     st.error(f"Signup error: {error}")
 
-    st.info("Aapka profile, favorites, applications aur checklist aapke account ke saath save honge. Apna password kisi ke saath share na karein.")
+    st.info(
+        "Aapka profile, favorites, applications aur checklist aapke account ke saath save honge. "
+        "Apna password kisi ke saath share na karein."
+    )
+
 
 def load_user_data(client, user):
-    # Always create safe defaults before contacting Supabase. This prevents
-    # the app from crashing if a database query fails during login.
+    # Safe defaults before contacting Supabase.
     st.session_state.setdefault("profile", {
         "name": "",
         "level": "Bachelors",
@@ -202,13 +245,24 @@ def load_user_data(client, user):
         "province": PROVINCES[0],
         "phone": ""
     })
+
     st.session_state.setdefault("favorites", [])
     st.session_state.setdefault("tracker", {})
     st.session_state.setdefault("checklist", {})
+
     uid = user["id"]
+
     try:
-        profile_result = client.table("profiles").select("*").eq("id", uid).limit(1).execute()
+        profile_result = (
+            client.table("profiles")
+            .select("*")
+            .eq("id", uid)
+            .limit(1)
+            .execute()
+        )
+
         row = profile_result.data[0] if profile_result.data else {}
+
         st.session_state.profile = {
             "name": row.get("full_name") or "",
             "level": row.get("education_level") or "Bachelors",
@@ -217,32 +271,53 @@ def load_user_data(client, user):
             "phone": row.get("phone") or ""
         }
 
-        fav_result = client.table("favorites").select("scholarship_name").eq("user_id", uid).execute()
+        fav_result = (
+            client.table("favorites")
+            .select("scholarship_name")
+            .eq("user_id", uid)
+            .execute()
+        )
+
         st.session_state.favorites = [
-            r.get("scholarship_name") for r in (fav_result.data or [])
+            r.get("scholarship_name")
+            for r in (fav_result.data or [])
             if r.get("scholarship_name")
         ]
 
-        app_result = client.table("applications").select(
-            "scholarship_name,application_status"
-        ).eq("user_id", uid).execute()
+        app_result = (
+            client.table("applications")
+            .select("scholarship_name,application_status")
+            .eq("user_id", uid)
+            .execute()
+        )
+
         tracker = {}
+
         for r in (app_result.data or []):
             if r.get("scholarship_name"):
-                tracker[r["scholarship_name"]] = r.get("application_status") or "Not started"
+                tracker[r["scholarship_name"]] = (
+                    r.get("application_status") or "Not started"
+                )
+
         st.session_state.tracker = tracker
 
-        doc_result = client.table("documents").select(
-            "document_name,is_completed"
-        ).eq("user_id", uid).execute()
+        doc_result = (
+            client.table("documents")
+            .select("document_name,is_completed")
+            .eq("user_id", uid)
+            .execute()
+        )
+
         checklist = {}
+
         for r in (doc_result.data or []):
             if r.get("document_name"):
                 checklist[r["document_name"]] = bool(r.get("is_completed"))
+
         st.session_state.checklist = checklist
         st.session_state.user_data_loaded = True
+
     except Exception as error:
-        # Keep the app usable even if one of the Supabase data queries fails.
         st.session_state.setdefault("profile", {
             "name": "",
             "level": "Bachelors",
@@ -250,12 +325,18 @@ def load_user_data(client, user):
             "province": PROVINCES[0],
             "phone": ""
         })
+
         st.session_state.setdefault("favorites", [])
         st.session_state.setdefault("tracker", {})
         st.session_state.setdefault("checklist", {})
         st.session_state.user_data_loaded = True
+
         st.error(f"Supabase se student data load nahi hua: {error}")
-        st.info("App safe mode mein continue kar rahi hai. Baad mein Supabase table columns aur RLS policies check karenge.")
+        st.info(
+            "App safe mode mein continue kar rahi hai. Baad mein Supabase table "
+            "columns aur RLS policies check karenge."
+        )
+
 
 def save_profile(client, user, profile):
     payload = {
@@ -267,35 +348,59 @@ def save_profile(client, user, profile):
         "field_of_study": profile.get("field", ""),
         "province": profile.get("province", "")
     }
+
     client.table("profiles").upsert(payload).execute()
+
 
 def toggle_favorite(client, user, scholarship):
     name = scholarship.get("name", "")
     sid = str(scholarship.get("id") or name)
-    existing = client.table("favorites").select("id").eq(
-        "user_id", user["id"]
-    ).eq("scholarship_id", sid).limit(1).execute()
+
+    existing = (
+        client.table("favorites")
+        .select("id")
+        .eq("user_id", user["id"])
+        .eq("scholarship_id", sid)
+        .limit(1)
+        .execute()
+    )
+
     if existing.data:
-        client.table("favorites").delete().eq("user_id", user["id"]).eq(
-            "scholarship_id", sid
-        ).execute()
+        (
+            client.table("favorites")
+            .delete()
+            .eq("user_id", user["id"])
+            .eq("scholarship_id", sid)
+            .execute()
+        )
+
         if name in st.session_state.favorites:
             st.session_state.favorites.remove(name)
+
     else:
         client.table("favorites").insert({
             "user_id": user["id"],
             "scholarship_id": sid,
             "scholarship_name": name
         }).execute()
+
         if name not in st.session_state.favorites:
             st.session_state.favorites.append(name)
+
 
 def save_application_status(client, user, scholarship, status):
     name = scholarship.get("name", "")
     sid = str(scholarship.get("id") or name)
-    existing = client.table("applications").select("id").eq(
-        "user_id", user["id"]
-    ).eq("scholarship_id", sid).limit(1).execute()
+
+    existing = (
+        client.table("applications")
+        .select("id")
+        .eq("user_id", user["id"])
+        .eq("scholarship_id", sid)
+        .limit(1)
+        .execute()
+    )
+
     payload = {
         "user_id": user["id"],
         "scholarship_id": sid,
@@ -303,34 +408,58 @@ def save_application_status(client, user, scholarship, status):
         "application_status": status,
         "deadline": scholarship.get("deadline") or None
     }
+
     if existing.data:
-        client.table("applications").update(payload).eq(
-            "id", existing.data[0]["id"]
-        ).eq("user_id", user["id"]).execute()
+        (
+            client.table("applications")
+            .update(payload)
+            .eq("id", existing.data[0]["id"])
+            .eq("user_id", user["id"])
+            .execute()
+        )
     else:
         client.table("applications").insert(payload).execute()
+
     st.session_state.tracker[name] = status
 
+
 def save_document_status(client, user, document_name, completed):
-    existing = client.table("documents").select("id").eq(
-        "user_id", user["id"]
-    ).eq("document_name", document_name).limit(1).execute()
+    existing = (
+        client.table("documents")
+        .select("id")
+        .eq("user_id", user["id"])
+        .eq("document_name", document_name)
+        .limit(1)
+        .execute()
+    )
+
     payload = {
         "user_id": user["id"],
         "document_name": document_name,
         "is_completed": bool(completed)
     }
+
     if existing.data:
-        client.table("documents").update(payload).eq(
-            "id", existing.data[0]["id"]
-        ).eq("user_id", user["id"]).execute()
+        (
+            client.table("documents")
+            .update(payload)
+            .eq("id", existing.data[0]["id"])
+            .eq("user_id", user["id"])
+            .execute()
+        )
     else:
         client.table("documents").insert(payload).execute()
+
     st.session_state.checklist[document_name] = bool(completed)
 
+
 client = supabase_connection()
+
 if client is None:
-    st.error("Supabase settings missing hain. Streamlit Secrets mein SUPABASE_URL aur SUPABASE_ANON_KEY check karein.")
+    st.error(
+        "Supabase settings missing hain. Streamlit Secrets mein "
+        "SUPABASE_URL aur SUPABASE_ANON_KEY check karein."
+    )
     st.stop()
 
 if "auth_user" not in st.session_state:
@@ -338,7 +467,7 @@ if "auth_user" not in st.session_state:
     st.stop()
 
 user = st.session_state.auth_user
-# Safe defaults are required even when Supabase returns an error.
+
 st.session_state.setdefault("profile", {
     "name": "",
     "level": "Bachelors",
@@ -346,44 +475,65 @@ st.session_state.setdefault("profile", {
     "province": PROVINCES[0],
     "phone": ""
 })
+
 st.session_state.setdefault("favorites", [])
 st.session_state.setdefault("tracker", {})
 st.session_state.setdefault("checklist", {})
 st.session_state.setdefault("user_data_loaded", False)
+
 if not st.session_state.get("user_data_loaded", False):
     load_user_data(client, user)
 
+
 # ----------------------------- SCHOLARSHIP DATA -----------------------
+
 def load_scholarships():
     data = DEFAULT_SCHOLARSHIPS.copy()
     sheet_url = get_secret("SCHOLARSHIP_CSV_URL", "")
+
     if sheet_url:
         try:
             df = pd.read_csv(sheet_url).fillna("")
+
             columns = [
                 "id", "name", "provider", "degree_levels", "fields", "provinces",
                 "description", "eligibility", "deadline", "source_url",
                 "checked_on", "documents", "status"
             ]
+
             for _, row in df.iterrows():
                 item = {k: str(row.get(k, "")).strip() for k in columns}
+
                 if item["name"]:
                     data.append(item)
+
         except Exception as error:
             st.warning(f"Google Sheets data load nahi ho saka: {error}")
+
     data.extend(st.session_state.get("admin_scholarships", []))
+
     seen, result = set(), []
+
     for item in data:
         key = item.get("name", "").strip().lower()
+
         if key and key not in seen:
             seen.add(key)
             result.append(item)
+
     return result
+
 
 def as_list(value):
     if isinstance(value, list):
         return value
-    return [x.strip() for x in str(value or "").replace("|", ",").split(",") if x.strip()]
+
+    return [
+        x.strip()
+        for x in str(value or "").replace("|", ",").split(",")
+        if x.strip()
+    ]
+
 
 def days_left(deadline):
     try:
@@ -391,67 +541,118 @@ def days_left(deadline):
     except Exception:
         return None
 
+
 def match_score(s, profile):
     checks = []
+
     level, field, province = (
-        profile.get("level", ""), profile.get("field", ""), profile.get("province", "")
+        profile.get("level", ""),
+        profile.get("field", ""),
+        profile.get("province", "")
     )
+
     levels = as_list(s.get("degree_levels", ""))
     fields = as_list(s.get("fields", ""))
     provinces = as_list(s.get("provinces", ""))
+
     if levels:
-        checks.append((level in levels or "All" in levels, 40, f"Degree level: {level}"))
+        checks.append((
+            level in levels or "All" in levels,
+            40,
+            f"Degree level: {level}"
+        ))
+
     if fields:
-        checks.append((field in fields or "All" in fields or "General" in fields, 40, f"Field: {field}"))
+        checks.append((
+            field in fields or "All" in fields or "General" in fields,
+            40,
+            f"Field: {field}"
+        ))
+
     if provinces:
-        checks.append((province in provinces or "All" in provinces or "Pakistan" in provinces, 20, f"Location: {province}"))
+        checks.append((
+            province in provinces or "All" in provinces or "Pakistan" in provinces,
+            20,
+            f"Location: {province}"
+        ))
+
     if not checks:
         return 0, ["Eligibility details abhi add nahi ki gayin."]
+
     score = sum(weight for ok, weight, _ in checks if ok)
     reasons = [reason for ok, _, reason in checks if ok]
+
     if not reasons:
-        reasons = ["Aapki profile ke selected criteria is listing se match nahi karte."]
+        reasons = [
+            "Aapki profile ke selected criteria is listing se match nahi karte."
+        ]
+
     return score, reasons
+
 
 def safe_date_label(s):
     d = days_left(s.get("deadline", ""))
+
     if d is None:
         return "Deadline not confirmed"
     if d < 0:
         return "Deadline passed"
     if d == 0:
         return "Last date: today"
+
     return f"{d} days left"
+
 
 def scholarship_card(s, profile, key, client, user):
     score, reasons = match_score(s, profile)
+
     with st.container(border=True):
         c1, c2 = st.columns([4, 1])
+
         with c1:
             st.subheader(s.get("name", "Scholarship"))
-            st.caption(f"{s.get('provider','Provider not listed')} · {s.get('degree_levels','Degree level not listed')}")
+            st.caption(
+                f"{s.get('provider','Provider not listed')} · "
+                f"{s.get('degree_levels','Degree level not listed')}"
+            )
+
             status = str(s.get("status", "")).strip().title()
+
             if status:
                 st.caption(f"**Application availability:** {status}")
+
         with c2:
             st.metric("Profile match", f"{score}%")
+
         st.write(s.get("description", "Description not added yet."))
         st.markdown(f"**Deadline:** {safe_date_label(s)}")
+
         if s.get("deadline"):
             st.caption(f"Date: {s.get('deadline')}")
+
         st.caption("Match details: " + " · ".join(reasons))
+
         with st.expander("Eligibility, documents & source"):
-            st.write("**Eligibility:**", s.get("eligibility", "Please check the official provider website."))
+            st.write(
+                "**Eligibility:**",
+                s.get("eligibility", "Please check the official provider website.")
+            )
+
             for doc in (as_list(s.get("documents", "")) or DOCS):
                 st.write(f"☐ {doc}")
+
             st.write("**Last checked:**", s.get("checked_on", "Not recorded"))
+
             if s.get("source_url"):
                 st.link_button("Open official source", s["source_url"])
             else:
                 st.warning("Official source link add karna zaroori hai.")
+
         a, b, c = st.columns(3)
+
         with a:
             saved = s.get("name") in st.session_state.favorites
+
             if st.button("♥ Saved" if saved else "♡ Save", key=f"fav_{key}"):
                 try:
                     toggle_favorite(client, user, s)
@@ -459,13 +660,22 @@ def scholarship_card(s, profile, key, client, user):
                     st.rerun()
                 except Exception as error:
                     st.error(f"Favorite save nahi hua: {error}")
+
         with b:
-            current = st.session_state.tracker.get(s.get("name", ""), "Not started")
+            current = st.session_state.tracker.get(
+                s.get("name", ""), "Not started"
+            )
+
             status_choice = st.selectbox(
-                "Application status", TRACKER_STATUSES,
-                index=TRACKER_STATUSES.index(current) if current in TRACKER_STATUSES else 0,
+                "Application status",
+                TRACKER_STATUSES,
+                index=(
+                    TRACKER_STATUSES.index(current)
+                    if current in TRACKER_STATUSES else 0
+                ),
                 key=f"status_{key}"
             )
+
             if st.button("Save status", key=f"save_status_{key}"):
                 try:
                     save_application_status(client, user, s, status_choice)
@@ -473,26 +683,30 @@ def scholarship_card(s, profile, key, client, user):
                     st.rerun()
                 except Exception as error:
                     st.error(f"Status save nahi hua: {error}")
+
         with c:
             wa = "https://wa.me/?text=" + quote(
                 f"{s.get('name','Scholarship')} - {s.get('source_url','')}"
             )
-            st.link_button("Share WhatsApp", wa)
-
+            st.link_button("Share WhatsApp", wa) 
 # ----------------------------- MAIN APP --------------------------------
+
 scholarships = load_scholarships()
 profile = st.session_state.profile
 
 st.sidebar.markdown("# 🕊️ Parwaz")
 st.sidebar.caption("Scholarship Finder · Pakistan")
 st.sidebar.write(f"Logged in: **{user.get('email','Student')}**")
+
 if st.sidebar.button("Logout", use_container_width=True):
     try:
         client.auth.sign_out()
     except Exception:
         pass
+
     clear_user_session()
     st.rerun()
+
 
 page = st.sidebar.radio("Navigation", [
     "🏠 Home", "🔎 Find Scholarships", "👤 Student Profile",
@@ -500,128 +714,353 @@ page = st.sidebar.radio("Navigation", [
     "📄 Documents Checklist", "✍️ SOP Helper", "🤖 Scholarship Assistant",
     "🛠️ Admin & Data", "ℹ️ About"
 ])
+
 st.sidebar.markdown("---")
 st.sidebar.caption("Roman Urdu + English | Free & open-source project")
 
 st.markdown("""
 <div class="hero">
 <h1>🕊️ Parwaz</h1>
-<p>Your Future. Your Opportunity.<br>Pakistan ki scholarships discover karein aur apni education journey ko agay barhayein.</p>
+<p>Your Future. Your Opportunity.<br>
+Pakistan ki scholarships discover karein aur apni education journey ko agay barhayein.</p>
 </div>
 """, unsafe_allow_html=True)
 
+
 if page == "🏠 Home":
+
     st.subheader("Welcome to Parwaz!")
-    st.write("Apni profile complete karein, scholarships explore karein aur deadlines miss na karein.")
+    st.write(
+        "Apni profile complete karein, scholarships explore karein "
+        "aur deadlines miss na karein."
+    )
+
     a, b, c = st.columns(3)
     a.metric("Scholarships listed", len(scholarships))
     b.metric("Saved scholarships", len(st.session_state.favorites))
     c.metric("Applications tracked", len(st.session_state.tracker))
-    st.info("Official deadline aur eligibility hamesha provider ki website par confirm karein.")
+
+    st.info(
+        "Official deadline aur eligibility hamesha provider ki website par confirm karein."
+    )
+
     if scholarships:
         st.subheader("Featured opportunities")
+
         for i, scholarship in enumerate(scholarships[:3]):
-            scholarship_card(scholarship, profile, f"home_{i}", client, user)
+            scholarship_card(
+                scholarship, profile, f"home_{i}", client, user
+            )
     else:
-        st.warning("Abhi verified scholarship records add nahi kiye gaye. Google Sheets CSV connect karein.")
+        st.warning(
+            "Abhi verified scholarship records add nahi kiye gaye. "
+            "Google Sheets CSV connect karein."
+        )
+
 
 elif page == "👤 Student Profile":
+
     st.subheader("🎓 Student Profile")
-    st.write("Yeh details aapki scholarship matching aur account profile ke liye use hongi.")
+    st.write(
+        "Yeh details aapki scholarship matching aur account profile ke liye use hongi."
+    )
+
     with st.form("profile_form"):
+
         name = st.text_input("Your name", profile.get("name", ""))
         phone = st.text_input("Phone (optional)", profile.get("phone", ""))
+
         level_default = profile.get("level", "Bachelors")
-        level = st.selectbox("Degree level", DEGREE_LEVELS, index=DEGREE_LEVELS.index(level_default) if level_default in DEGREE_LEVELS else 0)
+
+        level = st.selectbox(
+            "Degree level",
+            DEGREE_LEVELS,
+            index=(
+                DEGREE_LEVELS.index(level_default)
+                if level_default in DEGREE_LEVELS else 0
+            )
+        )
+
         field_default = profile.get("field", FIELDS[0])
-        field = st.selectbox("Area of interest", FIELDS, index=FIELDS.index(field_default) if field_default in FIELDS else 0)
+
+        field = st.selectbox(
+            "Area of interest",
+            FIELDS,
+            index=(
+                FIELDS.index(field_default)
+                if field_default in FIELDS else 0
+            )
+        )
+
         province_default = profile.get("province", PROVINCES[0])
-        province = st.selectbox("Domicile / Province", PROVINCES, index=PROVINCES.index(province_default) if province_default in PROVINCES else 0)
+
+        province = st.selectbox(
+            "Domicile / Province",
+            PROVINCES,
+            index=(
+                PROVINCES.index(province_default)
+                if province_default in PROVINCES else 0
+            )
+        )
+
         if st.form_submit_button("Save my profile", type="primary"):
-            updated = {"name": name, "phone": phone, "level": level, "field": field, "province": province}
+
+            updated = {
+                "name": name,
+                "phone": phone,
+                "level": level,
+                "field": field,
+                "province": province
+            }
+
             try:
                 save_profile(client, user, updated)
                 st.session_state.profile = updated
                 st.success("Profile Supabase mein permanently save ho gayi!")
                 st.rerun()
+
             except Exception as error:
                 st.error(f"Profile save nahi hui: {error}")
 
+
 elif page == "🔎 Find Scholarships":
+
     st.subheader("🔎 Find your opportunity")
+
     if not scholarships:
-        st.warning("Scholarship data abhi available nahi. Google Sheets mein verified records add karein.")
+        st.warning(
+            "Scholarship data abhi available nahi. "
+            "Google Sheets mein verified records add karein."
+        )
+
     else:
-        query = st.text_input("Smart search", placeholder="e.g. Masters scholarship for computer science in Punjab")
+        query = st.text_input(
+            "Smart search",
+            placeholder="e.g. Masters scholarship for computer science in Punjab"
+        )
+
         f1, f2, f3, f4 = st.columns(4)
-        level_filter = f1.selectbox("Degree", ["All"] + DEGREE_LEVELS)
-        field_filter = f2.selectbox("Field", ["All"] + FIELDS)
-        availability_filter = f3.selectbox("Availability", ["All", "Open", "Upcoming", "Closed", "Not specified"])
-        sort = f4.selectbox("Sort by", ["Best match", "Nearest deadline", "Name"])
+
+        level_filter = f1.selectbox(
+            "Degree", ["All"] + DEGREE_LEVELS
+        )
+
+        field_filter = f2.selectbox(
+            "Field", ["All"] + FIELDS
+        )
+
+        availability_filter = f3.selectbox(
+            "Availability",
+            ["All", "Open", "Upcoming", "Closed", "Not specified"]
+        )
+
+        sort = f4.selectbox(
+            "Sort by",
+            ["Best match", "Nearest deadline", "Name"]
+        )
+
         ordered, used_semantic = semantic_order(query, scholarships)
+
         if query and not used_semantic:
-            st.caption("Semantic search unavailable; keyword search is being used.")
+            st.caption(
+                "Semantic search unavailable; keyword search is being used."
+            )
+
         filtered = []
+
         for scholarship in ordered:
-            record_status = str(scholarship.get("status", "")).strip().title()
+
+            record_status = str(
+                scholarship.get("status", "")
+            ).strip().title()
+
             if availability_filter != "All":
-                wanted = "" if availability_filter == "Not specified" else availability_filter
+                wanted = (
+                    "" if availability_filter == "Not specified"
+                    else availability_filter
+                )
+
                 if record_status != wanted:
                     continue
-            if level_filter != "All" and level_filter not in as_list(scholarship.get("degree_levels", "")) and "All" not in as_list(scholarship.get("degree_levels", "")):
+
+            scholarship_levels = as_list(
+                scholarship.get("degree_levels", "")
+            )
+
+            if (
+                level_filter != "All"
+                and level_filter not in scholarship_levels
+                and "All" not in scholarship_levels
+            ):
                 continue
-            if field_filter != "All" and field_filter not in as_list(scholarship.get("fields", "")) and "All" not in as_list(scholarship.get("fields", "")) and "General" not in as_list(scholarship.get("fields", "")):
+
+            scholarship_fields = as_list(
+                scholarship.get("fields", "")
+            )
+
+            if (
+                field_filter != "All"
+                and field_filter not in scholarship_fields
+                and "All" not in scholarship_fields
+                and "General" not in scholarship_fields
+            ):
                 continue
+
             if query and not used_semantic:
-                hay = " ".join(str(scholarship.get(k, "")) for k in ["name", "provider", "description", "eligibility", "fields"]).lower()
-                if not any(w.lower() in hay for w in query.split() if len(w) > 2):
+
+                hay = " ".join(
+                    str(scholarship.get(k, ""))
+                    for k in [
+                        "name", "provider", "description",
+                        "eligibility", "fields"
+                    ]
+                ).lower()
+
+                if not any(
+                    w.lower() in hay
+                    for w in query.split() if len(w) > 2
+                ):
                     continue
+
             filtered.append(scholarship)
+
         if sort == "Best match":
-            filtered.sort(key=lambda x: match_score(x, profile)[0], reverse=True)
+            filtered.sort(
+                key=lambda x: match_score(x, profile)[0],
+                reverse=True
+            )
+
         elif sort == "Nearest deadline":
-            filtered.sort(key=lambda x: days_left(x.get("deadline", "")) if days_left(x.get("deadline", "")) is not None else 999999)
+            filtered.sort(
+                key=lambda x: (
+                    days_left(x.get("deadline", ""))
+                    if days_left(x.get("deadline", "")) is not None
+                    else 999999
+                )
+            )
+
         else:
-            filtered.sort(key=lambda x: x.get("name", "").lower())
+            filtered.sort(
+                key=lambda x: x.get("name", "").lower()
+            )
+
         st.write(f"**{len(filtered)} opportunities found**")
+
         for i, scholarship in enumerate(filtered):
-            scholarship_card(scholarship, profile, f"find_{i}", client, user)
+            scholarship_card(
+                scholarship, profile, f"find_{i}", client, user
+            )
+
 
 elif page == "❤️ Favorites":
+
     st.subheader("❤️ Your saved scholarships")
-    saved = [s for s in scholarships if s.get("name") in st.session_state.favorites]
+
+    saved = [
+        s for s in scholarships
+        if s.get("name") in st.session_state.favorites
+    ]
+
     if not saved:
-        st.info("Abhi koi favorite save nahi. Find Scholarships se ♡ Save karein.")
+        st.info(
+            "Abhi koi favorite save nahi. Find Scholarships se ♡ Save karein."
+        )
+
     for i, scholarship in enumerate(saved):
-        scholarship_card(scholarship, profile, f"favpage_{i}", client, user)
+        scholarship_card(
+            scholarship, profile, f"favpage_{i}", client, user
+        )
+
 
 elif page == "📊 My Dashboard":
+
     st.subheader("📊 Your application dashboard")
+
     x, y, z = st.columns(3)
+
     x.metric("Saved", len(st.session_state.favorites))
-    y.metric("In progress", sum(v == "In progress" for v in st.session_state.tracker.values()))
-    z.metric("Submitted", sum(v == "Submitted" for v in st.session_state.tracker.values()))
+
+    y.metric(
+        "In progress",
+        sum(
+            v == "In progress"
+            for v in st.session_state.tracker.values()
+        )
+    )
+
+    z.metric(
+        "Submitted",
+        sum(
+            v == "Submitted"
+            for v in st.session_state.tracker.values()
+        )
+    )
+
     if st.session_state.tracker:
+
         st.write("**Application tracker**")
-        st.dataframe(pd.DataFrame([{"Scholarship": k, "Status": v} for k, v in st.session_state.tracker.items()]), use_container_width=True)
+
+        st.dataframe(
+            pd.DataFrame([
+                {"Scholarship": k, "Status": v}
+                for k, v in st.session_state.tracker.items()
+            ]),
+            use_container_width=True
+        )
+
     else:
-        st.info("Scholarships explore karke application status update karein.")
-    upcoming = [(s, days_left(s.get("deadline", ""))) for s in scholarships]
-    upcoming = [(s, d) for s, d in upcoming if d is not None and d >= 0]
+        st.info(
+            "Scholarships explore karke application status update karein."
+        )
+
+    upcoming = [
+        (s, days_left(s.get("deadline", "")))
+        for s in scholarships
+    ]
+
+    upcoming = [
+        (s, d) for s, d in upcoming
+        if d is not None and d >= 0
+    ]
+
     if upcoming:
+
         st.write("**Upcoming deadlines**")
-        for scholarship, remaining in sorted(upcoming, key=lambda x: x[1])[:5]:
-            st.write(f"• {scholarship['name']} — {remaining} days left")
+
+        for scholarship, remaining in sorted(
+            upcoming, key=lambda x: x[1]
+        )[:5]:
+
+            st.write(
+                f"• {scholarship['name']} — {remaining} days left"
+            )
+
 
 elif page == "⚖️ Compare":
+
     st.subheader("⚖️ Compare scholarships")
+
     names = [s.get("name") for s in scholarships]
-    chosen = st.multiselect("Select up to 3 scholarships", names, max_selections=3)
-    selected = [s for s in scholarships if s.get("name") in chosen]
+
+    chosen = st.multiselect(
+        "Select up to 3 scholarships",
+        names,
+        max_selections=3
+    )
+
+    selected = [
+        s for s in scholarships
+        if s.get("name") in chosen
+    ]
+
     if selected:
+
         rows = []
+
         for scholarship in selected:
+
             score, _ = match_score(scholarship, profile)
+
             rows.append({
                 "Scholarship": scholarship.get("name"),
                 "Provider": scholarship.get("provider"),
@@ -632,57 +1071,164 @@ elif page == "⚖️ Compare":
                 "Match": f"{score}%",
                 "Last checked": scholarship.get("checked_on")
             })
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+        st.dataframe(
+            pd.DataFrame(rows),
+            use_container_width=True,
+            hide_index=True
+        )
+
 
 elif page == "📄 Documents Checklist":
+
     st.subheader("📄 Documents checklist")
-    st.write("Aapke checked documents aapke account mein permanently save honge.")
+
+    st.write(
+        "Aapke checked documents aapke account mein permanently save honge."
+    )
+
     for doc in DOCS:
+
         checked = st.checkbox(
             doc,
             value=st.session_state.checklist.get(doc, False),
             key=f"doc_{doc}"
         )
+
         old_value = st.session_state.checklist.get(doc, False)
+
         if checked != old_value:
+
             try:
-                save_document_status(client, user, doc, checked)
+                save_document_status(
+                    client, user, doc, checked
+                )
                 st.toast(f"{doc}: saved")
+
             except Exception as error:
-                st.error(f"Document status save nahi hua: {error}")
-    done = sum(bool(st.session_state.checklist.get(doc, False)) for doc in DOCS)
+                st.error(
+                    f"Document status save nahi hua: {error}"
+                )
+
+    done = sum(
+        bool(st.session_state.checklist.get(doc, False))
+        for doc in DOCS
+    )
+
     st.progress(done / len(DOCS))
     st.caption(f"{done} / {len(DOCS)} documents ready")
 
+
 elif page == "✍️ SOP Helper":
+
     st.subheader("✍️ Personalized Statement of Purpose")
-    st.write("Apni asli information dein. AI missing details ke liye placeholders use karega aur koi fake achievement ya work experience invent nahi karega.")
 
-    full_name = st.text_input("Student full name", value=profile.get("name", ""), key="sop_full_name")
-    degree = st.selectbox("Target degree", ["Bachelor's", "Master's", "PhD", "Other"], index=1, key="sop_degree")
+    st.write(
+        "Apni asli information dein. AI sirf aapki di hui information use karega. "
+        "Missing details ke liye placeholders use honge; fake achievements ya "
+        "experience invent nahi kiya jayega."
+    )
+
+    full_name = st.text_input(
+        "Student full name",
+        value=profile.get("name", ""),
+        key="sop_full_name"
+    )
+
+    degree = st.selectbox(
+        "Target degree",
+        ["Bachelor's", "Master's", "PhD", "Other"],
+        index=1,
+        key="sop_degree"
+    )
+
     if degree == "Other":
-        degree = st.text_input("Enter your target degree", key="sop_degree_other")
-    field = st.text_input("Field / subject of study", placeholder="e.g. Computer Science", key="sop_field")
-    institution = st.text_input("Target university", placeholder="e.g. Punjab University", key="sop_university")
-    academic_background = st.text_area("Academic background (degree, university, CGPA, relevant subjects)", placeholder="Add only details that are true. You may leave unknown details blank.", key="sop_academic")
-    motivation = st.text_area("Why are you interested in this field?", key="sop_motivation")
-    achievements = st.text_area("Relevant projects, achievements, skills or experience (optional)", key="sop_achievements")
-    career_goals = st.text_area("Your future career goals", key="sop_career_goals")
-    study_abroad_reason = st.text_area("Why do you want to study abroad / at this university?", key="sop_abroad_reason")
-    pakistan_contribution = st.text_area("How will you contribute to Pakistan after graduation?", key="sop_pakistan_contribution")
+        degree = st.text_input(
+            "Enter your target degree",
+            key="sop_degree_other"
+        )
 
-    if st.button("Generate Professional SOP", type="primary", key="generate_sop_button"):
-        if not full_name.strip() or not str(degree).strip() or not field.strip() or not institution.strip():
-            st.error("Name, degree, field aur target university zaroor enter karein.")
+    field = st.text_input(
+        "Field / subject of study",
+        placeholder="e.g. Computer Science",
+        key="sop_field"
+    )
+
+    institution = st.text_input(
+        "Target university",
+        placeholder="e.g. Punjab University",
+        key="sop_university"
+    )
+
+    academic_background = st.text_area(
+        "Academic background (degree, university, CGPA, relevant subjects)",
+        placeholder="Add only details that are true. You may leave unknown details blank.",
+        key="sop_academic"
+    )
+
+    motivation = st.text_area(
+        "Why are you interested in this field?",
+        key="sop_motivation"
+    )
+
+    achievements = st.text_area(
+        "Relevant projects, achievements, skills or experience (optional)",
+        key="sop_achievements"
+    )
+
+    career_goals = st.text_area(
+        "Your future career goals",
+        key="sop_career_goals"
+    )
+
+    study_abroad_reason = st.text_area(
+        "Why do you want to study abroad / at this university?",
+        key="sop_abroad_reason"
+    )
+
+    pakistan_contribution = st.text_area(
+        "How will you contribute to Pakistan after graduation?",
+        key="sop_pakistan_contribution"
+    )
+
+    if st.button(
+        "Generate Professional SOP",
+        type="primary",
+        key="generate_sop_button"
+    ):
+
+        if (
+            not full_name.strip()
+            or not str(degree).strip()
+            or not field.strip()
+            or not institution.strip()
+        ):
+
+            st.error(
+                "Name, degree, field aur target university zaroor enter karein."
+            )
+
         else:
+
             api_key = get_secret("GROQ_API_KEY", "")
-            model_name = get_secret("GROQ_MODEL", "openai/gpt-oss-120b")
+            model_name = get_secret(
+                "GROQ_MODEL",
+                "openai/gpt-oss-120b"
+            )
+
             if not api_key:
-                st.error("GROQ_API_KEY Streamlit Secrets mein configured nahi hai.")
+
+                st.error(
+                    "GROQ_API_KEY Streamlit Secrets mein configured nahi hai."
+                )
+
             else:
+
                 try:
                     from groq import Groq
+
                     groq_client = Groq(api_key=api_key)
+
                     student_details = {
                         "Full name": full_name,
                         "Country": "Pakistan",
@@ -696,7 +1242,11 @@ elif page == "✍️ SOP Helper":
                         "Reason for studying abroad / at target university": study_abroad_reason or "Not provided",
                         "Planned contribution to Pakistan": pakistan_contribution or "Not provided",
                     }
-                    with st.spinner("Aapki personalized SOP tayyar ho rahi hai..."):
+
+                    with st.spinner(
+                        "Aapki personalized SOP tayyar ho rahi hai..."
+                    ):
+
                         completion = groq_client.chat.completions.create(
                             model=model_name,
                             temperature=0.35,
@@ -705,43 +1255,133 @@ elif page == "✍️ SOP Helper":
                                 {
                                     "role": "system",
                                     "content": (
-                                        "You are an expert academic statement-of-purpose editor for international scholarship applicants. "
-                                        "Write a detailed, coherent, formal first-person Statement of Purpose in polished English, usually 650-900 words. "
-                                        "Use clear paragraphs and a natural personal voice. Include academic preparation, motivation for the field, "
-                                        "why the named degree/university is appropriate, career goals, reasons for international study, and "
-                                        "a realistic plan to contribute to Pakistan. Do NOT repeat the user's instructions or prompt. "
-                                        "Do NOT invent grades, institutions attended, awards, publications, projects, employment, leadership, "
-                                        "volunteering, hardships, or other personal facts. If essential information is missing, insert a clear "
-                                        "placeholder such as [Add your CGPA] or write a truthful general transition without claiming a fact. "
-                                        "Do not claim admission, eligibility, or scholarship award. Return only the finished SOP, with the title "
-                                        "Statement of Purpose and a professional closing."
+                                        "You are an expert academic Statement of Purpose writer "
+                                        "for international scholarship applicants. "
+
+                                        "Write a professional, coherent and personalized "
+                                        "first-person Statement of Purpose in polished English. "
+
+                                        "The SOP MUST contain 600-700 words, aiming for "
+                                        "approximately 650 words. "
+
+                                        "Keep the writing concise, meaningful and focused. "
+                                        "Avoid repetition, unnecessary explanations and "
+                                        "overly complicated vocabulary. "
+
+                                        "Organize the SOP into clear paragraphs with a logical "
+                                        "flow. Cover academic background, motivation for the "
+                                        "chosen field, relevant projects or experience, reasons "
+                                        "for choosing the target university and degree, future "
+                                        "career goals, and planned contribution to Pakistan. "
+
+                                        "Use ONLY the information explicitly provided by the student. "
+
+                                        "NEVER invent academic subjects, grades, CGPA, institutions, "
+                                        "programming languages, projects, awards, publications, "
+                                        "employment, internships, leadership roles, volunteering "
+                                        "or personal experiences. "
+
+                                        "Do not assume that the student has completed a particular "
+                                        "course or project unless stated. "
+
+                                        "Do not invent university modules, professors, research "
+                                        "centres, facilities or partnerships. "
+
+                                        "If university-specific information is missing, explain "
+                                        "the student's general academic interest without making "
+                                        "unsupported claims. "
+
+                                        "For missing important information, use a short placeholder "
+                                        "such as [Add relevant project details]. "
+
+                                        "Do not repeat the user's instructions or input questions "
+                                        "in the SOP. "
+
+                                        "Do not claim admission, eligibility or scholarship award. "
+
+                                        "Use a professional title, a strong introduction, concise "
+                                        "body paragraphs and a meaningful conclusion. "
+
+                                        "Return ONLY the finished Statement of Purpose. "
+
+                                        "Keep the total length within 600-700 words."
                                     ),
                                 },
-                                {"role": "user", "content": "Prepare my SOP using only these details:\n" + json.dumps(student_details, ensure_ascii=False, indent=2)},
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        "Prepare my SOP using only these details:\n"
+                                        + json.dumps(
+                                            student_details,
+                                            ensure_ascii=False,
+                                            indent=2
+                                        )
+                                    ),
+                                },
                             ],
                         )
-                    generated = completion.choices[0].message.content or ""
-                    if not generated.strip():
-                        st.error("AI ne khali response diya. Dobara Generate karein.")
-                    else:
-                        st.session_state["generated_sop"] = generated.strip()
-                        st.session_state["generated_sop_details"] = {
-                            "name": full_name, "degree": degree, "field": field, "university": institution
-                        }
-                except Exception as error:
-                    st.error(f"SOP generate nahi hui: {error}")
 
+                    generated = (
+                        completion.choices[0].message.content or ""
+                    )
+
+                    if not generated.strip():
+
+                        st.error(
+                            "AI ne khali response diya. Dobara Generate karein."
+                        )
+
+                    else:
+
+                        st.session_state["generated_sop"] = generated.strip()
+
+                        st.session_state["generated_sop_details"] = {
+                            "name": full_name,
+                            "degree": degree,
+                            "field": field,
+                            "university": institution
+                        }
+
+                except Exception as error:
+
+                    st.error(
+                        f"SOP generate nahi hui: {error}"
+                    )
+                        # Display generated SOP and download options
     generated_sop = st.session_state.get("generated_sop", "")
+
     if generated_sop:
-        details = st.session_state.get("generated_sop_details", {})
-        st.success("Aapki professional SOP tayyar hai. Submit karne se pehle har detail verify aur personalize karein.")
-        st.markdown("**Student details**")
-        st.write(
-            f"Name: {details.get('name', '')}  |  Degree: {details.get('degree', '')}  |  "
-            f"Field: {details.get('field', '')}  |  University: {details.get('university', '')}"
+
+        details = st.session_state.get(
+            "generated_sop_details", {}
         )
-        edited_sop = st.text_area("Review and edit your SOP", value=generated_sop, height=520, key="sop_editable_output")
-        st.caption("Copy ke liye neeche code box ka copy icon use karein. PDF download mein upar wali student details aur complete SOP shamil honge.")
+
+        st.success(
+            "Aapki professional SOP tayyar hai. Submit karne se pehle "
+            "har detail verify aur personalize karein."
+        )
+
+        st.markdown("**Student details**")
+
+        st.write(
+            f"Name: {details.get('name', '')}  |  "
+            f"Degree: {details.get('degree', '')}  |  "
+            f"Field: {details.get('field', '')}  |  "
+            f"University: {details.get('university', '')}"
+        )
+
+        edited_sop = st.text_area(
+            "Review and edit your SOP",
+            value=generated_sop,
+            height=520,
+            key="sop_editable_output"
+        )
+
+        st.caption(
+            "Copy ke liye neeche code box ka copy icon use karein. "
+            "PDF download mein student details aur complete SOP shamil honge."
+        )
+
         st.code(edited_sop, language=None)
 
         try:
@@ -750,181 +1390,515 @@ elif page == "✍️ SOP Helper":
             from reportlab.lib import colors
             from reportlab.lib.enums import TA_CENTER, TA_LEFT
             from reportlab.lib.pagesizes import A4
-            from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+            from reportlab.lib.styles import (
+                getSampleStyleSheet,
+                ParagraphStyle
+            )
             from reportlab.lib.units import mm
-            from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+            from reportlab.platypus import (
+                SimpleDocTemplate,
+                Paragraph,
+                Spacer,
+                Table,
+                TableStyle
+            )
 
             pdf_buffer = BytesIO()
+
             pdf_doc = SimpleDocTemplate(
-                pdf_buffer, pagesize=A4, rightMargin=22*mm, leftMargin=22*mm,
-                topMargin=20*mm, bottomMargin=20*mm
+                pdf_buffer,
+                pagesize=A4,
+                rightMargin=22 * mm,
+                leftMargin=22 * mm,
+                topMargin=20 * mm,
+                bottomMargin=20 * mm
             )
+
             styles = getSampleStyleSheet()
+
             title_style = ParagraphStyle(
-                "SOPTitle", parent=styles["Title"], fontName="Helvetica-Bold",
-                fontSize=16, leading=20, alignment=TA_CENTER, textColor=colors.HexColor("#176b52"),
+                "SOPTitle",
+                parent=styles["Title"],
+                fontName="Helvetica-Bold",
+                fontSize=16,
+                leading=20,
+                alignment=TA_CENTER,
+                textColor=colors.HexColor("#176b52"),
                 spaceAfter=14
             )
+
             body_style = ParagraphStyle(
-                "SOPBody", parent=styles["BodyText"], fontName="Helvetica",
-                fontSize=10.5, leading=15, alignment=TA_LEFT, spaceAfter=9
+                "SOPBody",
+                parent=styles["BodyText"],
+                fontName="Helvetica",
+                fontSize=10.5,
+                leading=15,
+                alignment=TA_LEFT,
+                spaceAfter=9
             )
+
             meta_style = ParagraphStyle(
-                "SOPMeta", parent=styles["BodyText"], fontName="Helvetica",
-                fontSize=9.5, leading=13, textColor=colors.HexColor("#34443d")
+                "SOPMeta",
+                parent=styles["BodyText"],
+                fontName="Helvetica",
+                fontSize=9.5,
+                leading=13,
+                textColor=colors.HexColor("#34443d")
             )
-            story = [Paragraph("STATEMENT OF PURPOSE", title_style)]
-            meta_rows = [
-                [Paragraph("<b>Student</b>", meta_style), Paragraph(escape(str(details.get("name", ""))), meta_style)],
-                [Paragraph("<b>Degree</b>", meta_style), Paragraph(escape(str(details.get("degree", ""))), meta_style)],
-                [Paragraph("<b>Field</b>", meta_style), Paragraph(escape(str(details.get("field", ""))), meta_style)],
-                [Paragraph("<b>Target university</b>", meta_style), Paragraph(escape(str(details.get("university", ""))), meta_style)],
+
+            story = [
+                Paragraph(
+                    "STATEMENT OF PURPOSE",
+                    title_style
+                )
             ]
-            meta_table = Table(meta_rows, colWidths=[38*mm, 125*mm])
+
+            meta_rows = [
+                [
+                    Paragraph("<b>Student</b>", meta_style),
+                    Paragraph(
+                        escape(str(details.get("name", ""))),
+                        meta_style
+                    )
+                ],
+                [
+                    Paragraph("<b>Degree</b>", meta_style),
+                    Paragraph(
+                        escape(str(details.get("degree", ""))),
+                        meta_style
+                    )
+                ],
+                [
+                    Paragraph("<b>Field</b>", meta_style),
+                    Paragraph(
+                        escape(str(details.get("field", ""))),
+                        meta_style
+                    )
+                ],
+                [
+                    Paragraph("<b>Target university</b>", meta_style),
+                    Paragraph(
+                        escape(str(details.get("university", ""))),
+                        meta_style
+                    )
+                ],
+            ]
+
+            meta_table = Table(
+                meta_rows,
+                colWidths=[38 * mm, 125 * mm]
+            )
+
             meta_table.setStyle(TableStyle([
-                ("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#eef5f1")),
-                ("BOX", (0,0), (-1,-1), 0.5, colors.HexColor("#c8d8cf")),
-                ("INNERGRID", (0,0), (-1,-1), 0.25, colors.HexColor("#d7e2dc")),
-                ("VALIGN", (0,0), (-1,-1), "TOP"),
-                ("LEFTPADDING", (0,0), (-1,-1), 8), ("RIGHTPADDING", (0,0), (-1,-1), 8),
-                ("TOPPADDING", (0,0), (-1,-1), 6), ("BOTTOMPADDING", (0,0), (-1,-1), 6),
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#eef5f1")),
+                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#c8d8cf")),
+                ("INNERGRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d7e2dc")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
             ]))
-            story.extend([meta_table, Spacer(1, 12)])
+
+            story.extend([
+                meta_table,
+                Spacer(1, 12)
+            ])
+
             for paragraph in edited_sop.split("\n"):
+
                 cleaned = paragraph.strip()
+
                 if cleaned:
-                    story.append(Paragraph(escape(cleaned).replace("&lt;b&gt;", "<b>").replace("&lt;/b&gt;", "</b>"), body_style))
+                    story.append(
+                        Paragraph(
+                            escape(cleaned),
+                            body_style
+                        )
+                    )
                 else:
                     story.append(Spacer(1, 4))
+
             pdf_doc.build(story)
-            safe_name = "".join(ch.lower() if ch.isalnum() else "_" for ch in str(details.get("name", "student"))).strip("_") or "student"
+
+            safe_name = "".join(
+                ch.lower() if ch.isalnum() else "_"
+                for ch in str(details.get("name", "student"))
+            ).strip("_") or "student"
+
             st.download_button(
-                "⬇️ Download SOP as PDF", data=pdf_buffer.getvalue(),
-                file_name=f"{safe_name}_statement_of_purpose.pdf", mime="application/pdf",
-                type="primary", key="download_sop_pdf"
+                "⬇️ Download SOP as PDF",
+                data=pdf_buffer.getvalue(),
+                file_name=f"{safe_name}_statement_of_purpose.pdf",
+                mime="application/pdf",
+                type="primary",
+                key="download_sop_pdf"
             )
+
             st.download_button(
-                "⬇️ Download SOP as TXT", data=edited_sop.encode("utf-8"),
-                file_name=f"{safe_name}_statement_of_purpose.txt", mime="text/plain",
+                "⬇️ Download SOP as TXT",
+                data=edited_sop.encode("utf-8"),
+                file_name=f"{safe_name}_statement_of_purpose.txt",
+                mime="text/plain",
                 key="download_sop_txt"
             )
+
         except Exception as error:
-            st.warning(f"PDF option load nahi hui: {error}. Requirements update ke baad app redeploy karein.")
+
+            st.warning(
+                f"PDF option load nahi hui: {error}. "
+                "Requirements update ke baad app redeploy karein."
+            )
+
 
 elif page == "🤖 Scholarship Assistant":
+
     st.subheader("🤖 Parwaz AI Scholarship Assistant")
-    st.caption("GPT-OSS 120B · Roman Urdu + English · Verified Parwaz data")
-    question = st.text_area("Apna sawal likhein", placeholder="Punjab ke students ke liye Masters scholarships konsi hain?", height=100)
+
+    st.caption(
+        "GPT-OSS 120B · Roman Urdu + English · Verified Parwaz data"
+    )
+
+    question = st.text_area(
+        "Apna sawal likhein",
+        placeholder="Punjab ke students ke liye Masters scholarships konsi hain?",
+        height=100
+    )
+
     if st.button("Ask Parwaz AI", type="primary"):
+
         if not question.strip():
+
             st.warning("Pehle apna sawal likhein.")
+
         else:
+
             try:
-                from groq import Groq, AuthenticationError, RateLimitError, APIConnectionError, APIStatusError
+                from groq import (
+                    Groq,
+                    AuthenticationError,
+                    RateLimitError,
+                    APIConnectionError,
+                    APIStatusError
+                )
+
                 api_key = get_secret("GROQ_API_KEY", "")
-                model_name = get_secret("GROQ_MODEL", "openai/gpt-oss-120b")
+
+                model_name = get_secret(
+                    "GROQ_MODEL",
+                    "openai/gpt-oss-120b"
+                )
+
                 if not api_key:
-                    st.error("GROQ_API_KEY Streamlit Secrets mein configure nahi hai.")
+
+                    st.error(
+                        "GROQ_API_KEY Streamlit Secrets mein configure nahi hai."
+                    )
+
                 else:
-                    matches, semantic_used = semantic_order(question, scholarships)
+
+                    matches, semantic_used = semantic_order(
+                        question,
+                        scholarships
+                    )
+
                     if not semantic_used:
-                        terms = [w.lower() for w in question.split() if len(w) > 2]
+
+                        terms = [
+                            w.lower()
+                            for w in question.split()
+                            if len(w) > 2
+                        ]
+
                         matches = sorted(
                             scholarships,
                             key=lambda s: sum(
-                                term in " ".join(str(s.get(k, "")) for k in [
-                                    "name", "provider", "description", "eligibility", "fields", "degree_levels"
-                                ]).lower() for term in terms
+                                term in " ".join(
+                                    str(s.get(k, ""))
+                                    for k in [
+                                        "name",
+                                        "provider",
+                                        "description",
+                                        "eligibility",
+                                        "fields",
+                                        "degree_levels"
+                                    ]
+                                ).lower()
+                                for term in terms
                             ),
                             reverse=True
                         )
+
                     matches = matches[:8]
+
                     fields_allowed = [
-                        "name", "provider", "degree_levels", "fields", "provinces",
-                        "description", "eligibility", "deadline", "source_url",
-                        "checked_on", "documents", "status"
+                        "name", "provider", "degree_levels", "fields",
+                        "provinces", "description", "eligibility",
+                        "deadline", "source_url", "checked_on",
+                        "documents", "status"
                     ]
+
                     context = json.dumps(
-                        [{k: str(r.get(k, ""))[:1200] for k in fields_allowed} for r in matches],
+                        [
+                            {
+                                k: str(r.get(k, ""))[:1200]
+                                for k in fields_allowed
+                            }
+                            for r in matches
+                        ],
                         ensure_ascii=False
                     )
+
                     system_prompt = """
 You are Parwaz AI, a careful scholarship assistant for students in Pakistan.
-Reply in the same language as the student. If they write Roman Urdu, use simple Roman Urdu.
-Use ONLY supplied Parwaz records for specific scholarship names, deadlines, eligibility,
-funding amounts, documents and official links. Never invent missing information.
-If a detail is missing, say it is not available in the verified Parwaz database.
-The provider's official website is the final authority. Do not request sensitive personal data.
+
+Reply in the same language as the student.
+If they write Roman Urdu, use simple Roman Urdu.
+
+Use ONLY supplied Parwaz records for specific scholarship names,
+deadlines, eligibility, funding amounts, documents and official links.
+
+Never invent missing information.
+
+If a detail is missing, say it is not available in the verified
+Parwaz database.
+
+The provider's official website is the final authority.
+Do not request sensitive personal data.
 """
-                    answer = Groq(api_key=api_key, max_retries=1, timeout=45.0).chat.completions.create(
+
+                    answer = Groq(
+                        api_key=api_key,
+                        max_retries=1,
+                        timeout=45.0
+                    ).chat.completions.create(
                         model=model_name,
                         messages=[
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": "VERIFIED PARWAZ RECORDS:\n" + context + "\n\nSTUDENT QUESTION:\n" + question}
+                            {
+                                "role": "system",
+                                "content": system_prompt
+                            },
+                            {
+                                "role": "user",
+                                "content": (
+                                    "VERIFIED PARWAZ RECORDS:\n"
+                                    + context
+                                    + "\n\nSTUDENT QUESTION:\n"
+                                    + question
+                                )
+                            }
                         ],
                         max_completion_tokens=700
                     ).choices[0].message.content
+
                     if answer and answer.strip():
+
                         st.markdown("### 🕊️ Parwaz AI ka jawab")
                         st.markdown(answer)
+
                     else:
-                        st.warning("AI se readable response nahi mila.")
+
+                        st.warning(
+                            "AI se readable response nahi mila."
+                        )
+
                     if not scholarships:
-                        st.info("Parwaz database abhi empty hai. AI general guidance de sakta hai, verified scholarships list nahi kar sakta.")
-                    st.caption("Official deadlines aur eligibility provider ki website par confirm karein.")
+
+                        st.info(
+                            "Parwaz database abhi empty hai. AI general guidance "
+                            "de sakta hai, verified scholarships list nahi kar sakta."
+                        )
+
+                    st.caption(
+                        "Official deadlines aur eligibility provider ki website par confirm karein."
+                    )
+
             except Exception as error:
-                st.error(f"AI request complete nahi hui: {error}")
+
+                st.error(
+                    f"AI request complete nahi hui: {error}"
+                )
+
 
 elif page == "🛠️ Admin & Data":
+
     st.subheader("🛠️ Admin & scholarship data")
+
     admin_password = get_secret("ADMIN_PASSWORD", "")
+
     if not admin_password:
-        st.warning("Admin page locked hai. Owner ko Streamlit Secrets mein ADMIN_PASSWORD configure karna hoga.")
+
+        st.warning(
+            "Admin page locked hai. Owner ko Streamlit Secrets mein "
+            "ADMIN_PASSWORD configure karna hoga."
+        )
+
     else:
-        entered = st.text_input("Admin password", type="password")
+
+        entered = st.text_input(
+            "Admin password",
+            type="password"
+        )
+
         if entered == admin_password:
+
             with st.expander("Add a verified scholarship"):
+
                 with st.form("add_scholarship"):
+
                     name = st.text_input("Scholarship name")
                     provider = st.text_input("Provider / organization")
-                    degree = st.text_input("Degree levels (comma separated)", "Bachelors,Masters")
-                    fields = st.text_input("Fields (comma separated)", "General")
-                    provinces = st.text_input("Eligible provinces (comma separated)", "Pakistan")
+
+                    degree = st.text_input(
+                        "Degree levels (comma separated)",
+                        "Bachelors,Masters"
+                    )
+
+                    fields = st.text_input(
+                        "Fields (comma separated)",
+                        "General"
+                    )
+
+                    provinces = st.text_input(
+                        "Eligible provinces (comma separated)",
+                        "Pakistan"
+                    )
+
                     description = st.text_area("Short description")
                     eligibility = st.text_area("Eligibility conditions")
-                    deadline = st.text_input("Deadline (YYYY-MM-DD; blank if not confirmed)")
+
+                    deadline = st.text_input(
+                        "Deadline (YYYY-MM-DD; blank if not confirmed)"
+                    )
+
                     source = st.text_input("Official source URL")
-                    checked = st.date_input("Date checked", value=date.today())
-                    documents = st.text_input("Documents (comma separated)", ", ".join(DOCS[:5]))
-                    availability = st.selectbox("Availability status", ["Open", "Upcoming", "Closed"])
-                    submitted = st.form_submit_button("Add scholarship")
+
+                    checked = st.date_input(
+                        "Date checked",
+                        value=date.today()
+                    )
+
+                    documents = st.text_input(
+                        "Documents (comma separated)",
+                        ", ".join(DOCS[:5])
+                    )
+
+                    availability = st.selectbox(
+                        "Availability status",
+                        ["Open", "Upcoming", "Closed"]
+                    )
+
+                    submitted = st.form_submit_button(
+                        "Add scholarship"
+                    )
+
                     if submitted:
+
                         if not name or not source.startswith("https://"):
-                            st.error("Name aur valid official HTTPS source URL zaroori hain.")
+
+                            st.error(
+                                "Name aur valid official HTTPS source URL zaroori hain."
+                            )
+
                         else:
-                            st.session_state.setdefault("admin_scholarships", []).append({
-                                "id": str(len(st.session_state.get("admin_scholarships", [])) + 1),
-                                "name": name, "provider": provider, "degree_levels": degree,
-                                "fields": fields, "provinces": provinces, "description": description,
-                                "eligibility": eligibility, "deadline": deadline, "source_url": source,
-                                "checked_on": str(checked), "documents": documents, "status": availability
+
+                            st.session_state.setdefault(
+                                "admin_scholarships",
+                                []
+                            ).append({
+                                "id": str(
+                                    len(
+                                        st.session_state.get(
+                                            "admin_scholarships", []
+                                        )
+                                    ) + 1
+                                ),
+                                "name": name,
+                                "provider": provider,
+                                "degree_levels": degree,
+                                "fields": fields,
+                                "provinces": provinces,
+                                "description": description,
+                                "eligibility": eligibility,
+                                "deadline": deadline,
+                                "source_url": source,
+                                "checked_on": str(checked),
+                                "documents": documents,
+                                "status": availability
                             })
-                            st.success("Record is browser session mein add hua. Permanent listing ke liye Google Sheet update karein.")
+
+                            st.success(
+                                "Record is browser session mein add hua. "
+                                "Permanent listing ke liye Google Sheet update karein."
+                            )
+
                             st.rerun()
-            st.write(f"Loaded records: **{len(scholarships)}**")
+
+            st.write(
+                f"Loaded records: **{len(scholarships)}**"
+            )
+
             if scholarships:
-                st.dataframe(pd.DataFrame(scholarships), use_container_width=True)
-                csv_data = pd.DataFrame(scholarships).to_csv(index=False).encode("utf-8")
-                st.download_button("Download scholarship data CSV", csv_data, "parwaz_scholarships.csv", "text/csv")
-    st.markdown("Google Sheets columns: `id, name, provider, degree_levels, fields, provinces, description, eligibility, deadline, source_url, checked_on, documents, status`.")
+
+                st.dataframe(
+                    pd.DataFrame(scholarships),
+                    use_container_width=True
+                )
+
+                csv_data = (
+                    pd.DataFrame(scholarships)
+                    .to_csv(index=False)
+                    .encode("utf-8")
+                )
+
+                st.download_button(
+                    "Download scholarship data CSV",
+                    csv_data,
+                    "parwaz_scholarships.csv",
+                    "text/csv"
+                )
+
+    st.markdown(
+        "Google Sheets columns: "
+        "`id, name, provider, degree_levels, fields, provinces, "
+        "description, eligibility, deadline, source_url, checked_on, "
+        "documents, status`."
+    )
+
 
 elif page == "ℹ️ About":
+
     st.subheader("About Parwaz")
-    st.write("Parwaz aik student-focused scholarship discovery tool hai jo Pakistan ki opportunities ko aik jagah organize karne ke liye banaya gaya hai.")
-    st.warning("Parwaz kisi scholarship provider ka official platform nahi. Eligibility, availability, funding aur deadlines hamesha official source se verify karein.")
-    st.write("Data quality rule: har listing ke saath official source URL aur last-checked date honi chahiye.")
-    st.write("Student profile, favorites, application tracker aur documents checklist Supabase account ke saath save hote hain.")
-    st.write("Scholarship records public Google Sheet se load hote hain; student personal data us sheet mein na rakhein.")
+
+    st.write(
+        "Parwaz aik student-focused scholarship discovery tool hai jo "
+        "Pakistan ki opportunities ko aik jagah organize karne ke liye banaya gaya hai."
+    )
+
+    st.warning(
+        "Parwaz kisi scholarship provider ka official platform nahi. "
+        "Eligibility, availability, funding aur deadlines hamesha official source se verify karein."
+    )
+
+    st.write(
+        "Data quality rule: har listing ke saath official source URL "
+        "aur last-checked date honi chahiye."
+    )
+
+    st.write(
+        "Student profile, favorites, application tracker aur documents "
+        "checklist Supabase account ke saath save hote hain."
+    )
+
+    st.write(
+        "Scholarship records public Google Sheet se load hote hain; "
+        "student personal data us sheet mein na rakhein."
+    )
+
 
 st.markdown("---")
-st.caption("🕊️ Parwaz Scholarship Finder · Independent student information tool · Always verify details with official providers.")
+
+st.caption(
+    "🕊️ Parwaz Scholarship Finder · Independent student information tool · "
+    "Always verify details with official providers."
+)
