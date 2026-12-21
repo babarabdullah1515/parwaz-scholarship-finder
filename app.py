@@ -402,78 +402,133 @@ Sincerely,
             st.text_area("Your editable draft", draft, height=300)
 
 elif page == "🤖 Scholarship Assistant":
-    st.subheader("🤖 Scholarship Assistant")
-    st.caption("Starter version: answers are based only on records currently loaded in Parwaz.")
-    question = st.text_input("Ask a question", placeholder="Which scholarships are available for Masters in IT?")
-    if st.button("Ask Parwaz", type="primary"):
-        if not scholarships:
-            st.warning("Pehle verified scholarship data add karna hoga.")
+    import openai
+    from openai import OpenAI
+
+    st.subheader("🤖 Parwaz AI Scholarship Assistant")
+    st.caption(
+        "Ask questions in Roman Urdu or English. "
+        "Answers are grounded in Parwaz scholarship records."
+    )
+
+    question = st.text_area(
+        "Apna sawal likhein",
+        placeholder="Punjab ke students ke liye Masters scholarships konsi available hain?"
+    )
+
+    if st.button("Ask Parwaz AI", type="primary"):
+        if not question.strip():
+            st.warning("Please pehle apna sawal likhein.")
+
+        elif not scholarships:
+            st.warning(
+                "Scholarship database abhi empty hai. "
+                "Pehle verified scholarship records add karein."
+            )
+
         else:
-            matches, _ = semantic_order(question, scholarships)
-            if not FAISS_AVAILABLE:
-                terms = [w.lower() for w in question.split() if len(w)>2]
-                matches = sorted(scholarships, key=lambda s: sum(
-                    t in " ".join(str(s.get(k,"")) for k in ["name","description","eligibility","fields"]).lower()
-                    for t in terms), reverse=True)
-            for s in matches[:5]:
-                st.write(f"**{s.get('name')}** — {s.get('description','')}")
-                if s.get("source_url"): st.link_button("Official details",s["source_url"])
-            st.caption("Eligibility aur deadlines official website par confirm karein.")
+            try:
+                api_key = st.secrets["OPENAI_API_KEY"]
+                model_name = st.secrets.get(
+                    "OPENAI_MODEL", "gpt-6-luna"
+                )
 
-elif page == "🛠️ Admin & Data":
-    st.subheader("🛠️ Admin & scholarship data")
-    st.warning("Public deployment mein admin page ko authentication ke baghair expose na karein. Is starter page ko local testing ke liye samjhein.")
-    with st.expander("Add a verified scholarship"):
-        with st.form("add_scholarship"):
-            name = st.text_input("Scholarship name")
-            provider = st.text_input("Provider / organization")
-            degree = st.text_input("Degree levels (comma separated)", "Bachelors,Masters")
-            fields = st.text_input("Fields (comma separated)", "General")
-            provinces = st.text_input("Eligible provinces (comma separated)", "Pakistan")
-            description = st.text_area("Short description")
-            eligibility = st.text_area("Eligibility conditions")
-            deadline = st.text_input("Deadline (YYYY-MM-DD; blank if not confirmed)")
-            source = st.text_input("Official source URL")
-            checked = st.date_input("Date checked", value=date.today())
-            documents = st.text_input("Documents (comma separated)", ", ".join(DOCS[:5]))
-            submitted = st.form_submit_button("Add scholarship")
-            if submitted:
-                if not name or not source.startswith("https://"):
-                    st.error("Name aur valid official HTTPS source URL zaroori hain.")
-                else:
-                    st.session_state.admin_scholarships.append({
-                        "id":str(len(st.session_state.admin_scholarships)+1),"name":name,
-                        "provider":provider,"degree_levels":degree,"fields":fields,
-                        "provinces":provinces,"description":description,"eligibility":eligibility,
-                        "deadline":deadline,"source_url":source,"checked_on":str(checked),
-                        "documents":documents
+                client = OpenAI(api_key=api_key)
+
+                # Only send relevant scholarship information.
+                scholarship_context = []
+
+                for s in scholarships[:30]:
+                    scholarship_context.append({
+                        "name": s.get("name", ""),
+                        "provider": s.get("provider", ""),
+                        "degree_levels": s.get("degree_levels", ""),
+                        "fields": s.get("fields", ""),
+                        "provinces": s.get("provinces", ""),
+                        "description": s.get("description", ""),
+                        "eligibility": s.get("eligibility", ""),
+                        "deadline": s.get("deadline", ""),
+                        "source_url": s.get("source_url", ""),
+                        "checked_on": s.get("checked_on", ""),
+                        "documents": s.get("documents", "")
                     })
-                    st.success("Record current session mein add ho gaya.")
-                    st.rerun()
-    st.write(f"Loaded records: **{len(scholarships)}**")
-    if scholarships:
-        st.dataframe(pd.DataFrame(scholarships), use_container_width=True)
-        csv = pd.DataFrame(scholarships).to_csv(index=False).encode("utf-8")
-        st.download_button("Download scholarship data CSV", csv, "parwaz_scholarships.csv", "text/csv")
-    st.markdown("**Google Sheets connection:** CSV ko web par publish karein, phir Streamlit Secrets mein `SCHOLARSHIP_CSV_URL` set karein. Sheet ke columns: `id, name, provider, degree_levels, fields, provinces, description, eligibility, deadline, source_url, checked_on, documents`.")
-    with st.form("feedback_form"):
-        st.write("**Report incorrect information**")
-        issue_name = st.text_input("Scholarship name")
-        issue_message = st.text_area("What needs correction?")
-        if st.form_submit_button("Send feedback"):
-            con=sqlite3.connect(DB_PATH); con.execute(
-                "INSERT INTO feedback(scholarship,message,created_at) VALUES(?,?,?)",
-                (issue_name,issue_message,datetime.now().isoformat()))
-            con.commit(); con.close()
-            st.success("Feedback is saved in this app instance.")
 
-elif page == "ℹ️ About":
-    st.subheader("About Parwaz")
-    st.write("Parwaz aik student-focused scholarship discovery tool hai jo Pakistan ki opportunities ko aik jagah organize karne ke liye banaya gaya hai.")
-    st.warning("Important: Parwaz kisi scholarship provider ka official platform nahi. Eligibility, availability, funding aur deadlines hamesha official source se verify karein.")
-    st.write("Data quality rule: har listing ke saath official source URL aur last-checked date honi chahiye.")
-    st.write("Privacy note: is starter version mein favorites, profile, tracker aur checklist browser session mein rehte hain. Streamlit Cloud par local files persistent database ka substitute nahi hain.")
-    st.write("Semantic search: FAISS + FastEmbed optional hai; package install/model download fail ho to app basic search par fallback karegi.")
+                context_text = json.dumps(
+                    scholarship_context,
+                    ensure_ascii=False
+                )
 
-st.markdown("---")
-st.caption("🕊️ Parwaz Scholarship Finder · Independent student information tool · Always verify details with official providers.")
+                instructions = """
+                You are Parwaz AI, a helpful scholarship assistant
+                for students in Pakistan.
+
+                Rules:
+                1. Answer in the language used by the student.
+                2. Use simple Roman Urdu when the student writes
+                   in Roman Urdu.
+                3. Answer scholarship questions ONLY from the
+                   supplied scholarship database.
+                4. Never invent scholarship names, deadlines,
+                   eligibility, funding amounts or official links.
+                5. If information is missing, clearly say:
+                   "Yeh information Parwaz database mein available nahi."
+                6. Always encourage students to verify details
+                   from the official provider website.
+                7. Explain eligibility in simple language.
+                8. Do not claim that a student is officially
+                   selected or guaranteed eligible.
+                """
+
+                prompt = f"""
+                SCHOLARSHIP DATABASE:
+                {context_text}
+
+                STUDENT QUESTION:
+                {question}
+                """
+
+                with st.spinner("Parwaz AI jawab tayar kar raha hai..."):
+                    response = client.responses.create(
+                        model=model_name,
+                        instructions=instructions,
+                        input=prompt,
+                        max_output_tokens=700
+                    )
+
+                answer = response.output_text
+
+                if answer:
+                    st.markdown("### 🕊️ Parwaz AI ka jawab")
+                    st.markdown(answer)
+                else:
+                    st.warning("AI se readable response nahi mila.")
+
+            except KeyError:
+                st.error(
+                    "OPENAI_API_KEY Secrets mein configure nahi hai."
+                )
+
+            except openai.AuthenticationError:
+                st.error(
+                    "API key invalid hai. OpenAI dashboard mein "
+                    "key check karein."
+                )
+
+            except openai.RateLimitError:
+                st.error(
+                    "API quota ya rate limit issue hai. "
+                    "Billing aur usage limits check karein."
+                )
+
+            except openai.APIConnectionError:
+                st.error(
+                    "OpenAI server se connection nahi ho saka. "
+                    "Dobara try karein."
+                )
+
+            except openai.APIStatusError as e:
+                st.error(f"OpenAI API error: {e.status_code}")
+
+            except Exception as e:
+                st.error(f"Unexpected error: {str(e)}")
+
