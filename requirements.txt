@@ -3,3 +3,4 @@ pandas>=2.0
 numpy>=1.26
 faiss-cpu>=1.8
 fastembed>=0.3
+openai>=2.0.0
