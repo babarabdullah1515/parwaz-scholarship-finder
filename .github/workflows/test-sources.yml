@@ -5,8 +5,9 @@ on:
   push:
     branches:
       - development
-    paths:
+      paths:
       - '.github/workflows/test-sources.yml'
+      - 'automation/**'
 
 permissions:
   contents: read
