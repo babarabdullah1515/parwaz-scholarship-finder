@@ -1,37 +1,40 @@
 
-from supabase import create_client
+import psycopg
+from psycopg.rows import dict_row
 
 from config import (
-    SUPABASE_URL,
-    SUPABASE_SERVICE_ROLE_KEY,
-    SOURCES_TABLE,
+    DB_HOST,
+    DB_PORT,
+    DB_NAME,
+    DB_USER,
+    DB_PASSWORD,
 )
 
 
 def get_database():
-    if not SUPABASE_URL:
-        raise RuntimeError("SUPABASE_URL is missing.")
+    if not DB_PASSWORD:
+        raise RuntimeError("Database password is missing.")
 
-    if not SUPABASE_SERVICE_ROLE_KEY:
-        raise RuntimeError(
-            "SUPABASE_SERVICE_ROLE_KEY is missing."
-        )
-
-    return create_client(
-        SUPABASE_URL,
-        SUPABASE_SERVICE_ROLE_KEY
+    return psycopg.connect(
+        host=DB_HOST,
+        port=DB_PORT,
+        dbname=DB_NAME,
+        user=DB_USER,
+        password=DB_PASSWORD,
+        sslmode="require",
+        connect_timeout=30,
+        row_factory=dict_row,
     )
 
 
 def get_active_sources():
-    db = get_database()
+    with get_database() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT *
+                FROM public.scholarship_sources
+                WHERE is_active = TRUE
+                ORDER BY id
+            """)
 
-    response = (
-        db.table(SOURCES_TABLE)
-        .select("*")
-        .eq("is_active", True)
-        .order("id")
-        .execute()
-    )
-
-    return response.data or []
+            return cursor.fetchall()
