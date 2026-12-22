@@ -11,10 +11,9 @@ OPEN_PATTERN = re.compile(
     r"applications are invited|"
     r"admissions open|"
     r"now accepting applications|"
-    r"apply now)\b",
+    r"applications invited)\b",
     re.IGNORECASE,
 )
-
 
 CLOSED_PATTERN = re.compile(
     r"\b(applications closed|"
@@ -26,12 +25,21 @@ CLOSED_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+DEADLINE_PATTERN = re.compile(
+    r"\b(deadline|last date|closing date|"
+    r"apply by|applications close|"
+    r"submit by|submission date|"
+    r"last day to apply)\b",
+    re.IGNORECASE,
+)
+
 
 def normalize_text(value):
 
-    return " ".join(
-        (value or "").split()
-    ).casefold()
+    if not isinstance(value, str):
+        return ""
+
+    return " ".join(value.split()).casefold()
 
 
 def verify_opportunity(record, document, item):
@@ -40,87 +48,103 @@ def verify_opportunity(record, document, item):
 
     result["status"] = "pending"
     result["verified_at"] = None
+    result["published_at"] = None
+    result["verification_evidence"] = None
 
-    evidence = normalize_text(
-        item.get("evidence")
-    )
+    raw_evidence = item.get("evidence")
 
-    content = normalize_text(
-        document.get("content")
-    )
+    evidence = normalize_text(raw_evidence)
+    content = normalize_text(document.get("content"))
+    title = normalize_text(record.get("title"))
 
-    title = normalize_text(
-        record.get("title")
-    )
+    def pending(reason):
+        print(f"[PENDING] {reason}")
+        return result
 
     if not evidence or evidence not in content:
-        return result
+        return pending("Evidence not confirmed")
+
+    result["verification_evidence"] = raw_evidence
 
     if not title or title not in evidence:
-        return result
+        return pending("Title not confirmed")
 
     if CLOSED_PATTERN.search(content):
-        return result
-
-    raw_deadline = record.get("deadline")
-
-    if not raw_deadline:
-        return result
+        return pending("Possible closed announcement")
 
     try:
         deadline = date.fromisoformat(
-            raw_deadline
+            record.get("deadline", "")
         )
     except (ValueError, TypeError):
-        return result
+        return pending("Invalid deadline")
 
-    today = datetime.now(timezone.utc).date()
-
-    if deadline < today:
-        return result
+    if deadline < date.today():
+        return pending("Deadline passed")
 
     supported_dates = {
         deadline.isoformat(),
         deadline.strftime("%d %B %Y"),
         deadline.strftime("%d %b %Y"),
         deadline.strftime("%B %d, %Y"),
-        deadline.strftime("%b %d, %Y"),
-        f"{deadline.day} "
-        f"{deadline.strftime('%B %Y')}",
-        f"{deadline.strftime('%B')} "
-        f"{deadline.day}, {deadline.year}",
+        f"{deadline.day} {deadline.strftime('%B %Y')}",
+        f"{deadline.day} {deadline.strftime('%b %Y')}",
+        f"{deadline.strftime('%B')} {deadline.day}, {deadline.year}",
     }
 
-    if not any(
-        normalize_text(value) in evidence
-        for value in supported_dates
-    ):
-        return result
+    deadline_confirmed = False
+
+    for value in supported_dates:
+
+        pattern = (
+            r"(?<!\d)"
+            + re.escape(normalize_text(value))
+            + r"(?!\d)"
+        )
+
+        for match in re.finditer(pattern, evidence):
+
+            nearby = evidence[
+                max(0, match.start() - 100):
+                min(len(evidence), match.end() + 50)
+            ]
+
+            if DEADLINE_PATTERN.search(nearby):
+                deadline_confirmed = True
+                break
+
+        if deadline_confirmed:
+            break
+
+    if not deadline_confirmed:
+        return pending("Deadline evidence insufficient")
 
     if not OPEN_PATTERN.search(evidence):
-        return result
+        return pending("Open applications not confirmed")
 
     official_url = record.get("official_url")
 
     if official_url != document.get("url"):
-        return result
+        return pending("Source URL mismatch")
 
     try:
         parsed = urlparse(official_url)
 
-        if parsed.scheme != "https":
-            return result
-
-        if not parsed.hostname:
-            return result
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+        ):
+            return pending("Invalid source URL")
 
     except (ValueError, TypeError):
-        return result
+        return pending("Invalid source URL")
 
-    # Unverified application links are not published.
+    # Do not publish unverified application links.
     result["application_url"] = None
 
-    # Avoid publishing unsupported AI-generated details.
+    # Remove details not supported by the evidence.
     for field in (
         "institution",
         "country",
@@ -131,9 +155,7 @@ def verify_opportunity(record, document, item):
         "benefits",
     ):
 
-        value = normalize_text(
-            result.get(field)
-        )
+        value = normalize_text(result.get(field))
 
         if value and value not in evidence:
             result[field] = None
@@ -144,9 +166,6 @@ def verify_opportunity(record, document, item):
         timezone.utc
     ).isoformat()
 
-    print(
-        f"[VERIFIED CANDIDATE] "
-        f"{result['title']}"
-    )
+    print(f"[VERIFIED CANDIDATE] {result['title']}")
 
     return result
