@@ -1,8 +1,8 @@
 
+import os
 import psycopg
 
 from psycopg.rows import dict_row
-from datetime import datetime, timezone
 
 from config import (
     DB_HOST,
@@ -11,6 +11,12 @@ from config import (
     DB_USER,
     DB_PASSWORD,
     DRY_RUN,
+)
+
+
+ENABLE_PUBLICATION = (
+    os.getenv("ENABLE_PUBLICATION", "false").lower()
+    == "true"
 )
 
 
@@ -48,8 +54,35 @@ def get_active_sources():
 
 def save_opportunity(record):
 
+    params = record.copy()
+
+    can_publish = (
+        ENABLE_PUBLICATION
+        and record.get("status") == "published"
+        and bool(record.get("verified_at"))
+        and bool(record.get("verification_evidence"))
+        and bool(record.get("deadline"))
+    )
+
+    params["status"] = (
+        "published" if can_publish else "pending"
+    )
+
+    params["verified_at"] = (
+        record.get("verified_at") if can_publish else None
+    )
+
+    params["verification_evidence"] = record.get(
+        "verification_evidence"
+    )
+
     if DRY_RUN:
-        print(f"[DRY RUN] {record['title']}")
+
+        print(
+            f"[DRY RUN] {record['title']} "
+            f"- Candidate: {record.get('status')}"
+        )
+
         return "dry_run"
 
     with get_database() as conn:
@@ -72,6 +105,9 @@ def save_opportunity(record):
                     application_url,
                     fingerprint,
                     status,
+                    verified_at,
+                    verification_evidence,
+                    published_at,
                     last_checked_at,
                     updated_at
                 )
@@ -90,57 +126,85 @@ def save_opportunity(record):
                     %(official_url)s,
                     %(application_url)s,
                     %(fingerprint)s,
-                    'pending',
+                    %(status)s,
+                    %(verified_at)s,
+                    %(verification_evidence)s,
+                    CASE
+                        WHEN %(status)s = 'published'
+                        THEN NOW()
+                        ELSE NULL
+                    END,
                     NOW(),
                     NOW()
                 )
                 ON CONFLICT (fingerprint)
                 DO NOTHING
                 RETURNING id
-            """, record)
+            """, params)
 
             inserted = cursor.fetchone()
 
             if inserted:
-                print(f"[ADDED] {record['title']}")
+
+                print(
+                    f"[ADDED] {record['title']} "
+                    f"- {params['status']}"
+                )
+
                 return "added"
 
             cursor.execute("""
                 UPDATE public.opportunities
                 SET
-                    description = COALESCE(
-                        %(description)s, description
-                    ),
-                    eligibility = COALESCE(
-                        %(eligibility)s, eligibility
-                    ),
-                    benefits = COALESCE(
-                        %(benefits)s, benefits
-                    ),
-                    funding_type = COALESCE(
-                        %(funding_type)s, funding_type
-                    ),
-                    deadline = COALESCE(
-                        %(deadline)s, deadline
-                    ),
-                    application_url = COALESCE(
-                        %(application_url)s, application_url
-                    ),
+                    title = %(title)s,
+                    institution = %(institution)s,
+                    country = %(country)s,
+                    education_level = %(education_level)s,
+                    funding_type = %(funding_type)s,
+                    description = %(description)s,
+                    eligibility = %(eligibility)s,
+                    benefits = %(benefits)s,
+                    deadline = %(deadline)s,
+                    official_url = %(official_url)s,
+                    application_url = %(application_url)s,
+                    status = %(status)s,
+                    verified_at = %(verified_at)s,
+                    verification_evidence =
+                        %(verification_evidence)s,
+                    published_at = CASE
+                        WHEN %(status)s = 'published'
+                        THEN COALESCE(published_at, NOW())
+                        ELSE NULL
+                    END,
                     last_checked_at = NOW(),
                     updated_at = NOW()
+
                 WHERE fingerprint = %(fingerprint)s
-                AND status = 'pending'
                 AND source_id = %(source_id)s
+                AND (
+                    status = 'pending'
+                    OR (
+                        %(status)s = 'published'
+                        AND status IN ('published', 'expired')
+                    )
+                )
+
                 RETURNING id
-            """, record)
+            """, params)
 
             updated = cursor.fetchone()
 
             if updated:
-                print(f"[UPDATED] {record['title']}")
+
+                print(
+                    f"[UPDATED] {record['title']} "
+                    f"- {params['status']}"
+                )
+
                 return "updated"
 
             print(f"[DUPLICATE] {record['title']}")
+
             return "duplicate"
 
 
@@ -212,9 +276,6 @@ def update_source_checked(source_id):
 
             cursor.execute("""
                 UPDATE public.scholarship_sources
-                SET last_checked_at = %s
+                SET last_checked_at = NOW()
                 WHERE id = %s
-            """, (
-                datetime.now(timezone.utc),
-                source_id,
-            ))
+            """, (source_id,))
