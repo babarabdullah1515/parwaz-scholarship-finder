@@ -1,5 +1,9 @@
 
 import os
+import re
+import time
+
+from datetime import date
 
 from config import DRY_RUN
 from database import (
@@ -13,29 +17,63 @@ from database import (
 from crawler import OpportunityCrawler
 from ai_extractor import AIExtractor
 from validator import validate_opportunity
-from verification import verify_opportunity
-
-
-MAX_SOURCES = max(
-    1, min(50, int(os.getenv("MAX_SOURCES", "3")))
+from verification import (
+    verify_opportunity,
+    OPEN_PATTERN,
+    DEADLINE_PATTERN,
 )
 
-MAX_AI_REQUESTS = max(
-    1, min(100, int(os.getenv("MAX_AI_REQUESTS", "10")))
-)
+
+MAX_SOURCES = int(os.getenv("MAX_SOURCES", "6"))
+MAX_AI_REQUESTS = int(os.getenv("MAX_AI_REQUESTS", "8"))
+
+MAX_AI_PER_SOURCE = 2
+AI_REQUEST_DELAY = 65
+
+
+def relevant_document(document):
+
+    content = document.get("content", "")[:18000]
+
+    year = date.today().year
+
+    year_pattern = (
+        r"\b("
+        + "|".join(str(y) for y in range(year, year + 3))
+        + r")\b"
+    )
+
+    return bool(
+        re.search(year_pattern, content)
+        and OPEN_PATTERN.search(content)
+        and DEADLINE_PATTERN.search(content)
+    )
+
+
+def document_priority(document):
+
+    url = document.get("url", "").lower()
+
+    keywords = (
+        "notice",
+        "announcement",
+        "scholarship",
+        "deadline",
+        "apply",
+        "advertisement",
+    )
+
+    return sum(word in url for word in keywords)
 
 
 def run_automation():
 
-    print("=" * 50)
-    print("PARWAZ AI 2.0 AUTOMATION ENGINE")
+    print("PARWAZ AI 2.0 - SMART AUTOMATION")
     print(f"Dry run: {DRY_RUN}")
     print(f"Publication enabled: {ENABLE_PUBLICATION}")
-    print("=" * 50)
 
     sources = get_active_sources()
 
-    # Check the least recently attempted sources first.
     sources.sort(
         key=lambda source: (
             source.get("last_checked_at") is not None,
@@ -44,10 +82,9 @@ def run_automation():
         )
     )
 
-    # Optional targeted testing without database writes.
     if DRY_RUN and os.getenv("SOURCE_IDS"):
 
-        selected_ids = {
+        ids = {
             int(value.strip())
             for value in os.getenv("SOURCE_IDS").split(",")
             if value.strip()
@@ -55,7 +92,7 @@ def run_automation():
 
         sources = [
             source for source in sources
-            if source["id"] in selected_ids
+            if source["id"] in ids
         ]
 
     sources = sources[:MAX_SOURCES]
@@ -66,6 +103,7 @@ def run_automation():
     totals = {
         "sources": 0,
         "documents": 0,
+        "irrelevant_documents": 0,
         "found": 0,
         "added": 0,
         "updated": 0,
@@ -77,6 +115,7 @@ def run_automation():
         "rate_limited": 0,
     }
 
+    last_ai_request = None
     seen = {}
     stop_run = False
 
@@ -88,12 +127,13 @@ def run_automation():
                 break
 
             if totals["ai_requests"] >= MAX_AI_REQUESTS:
-                print("[LIMIT] AI request budget reached")
                 break
 
             source_id = source["id"]
 
             print(f"\n[SOURCE] {source['name']}")
+
+            totals["sources"] += 1
 
             log_id = None
 
@@ -103,8 +143,6 @@ def run_automation():
                 "updated": 0,
                 "duplicates": 0,
             }
-
-            totals["sources"] += 1
 
             try:
 
@@ -126,13 +164,46 @@ def run_automation():
 
                     continue
 
-                partial = False
+                candidates = [
+                    document for document in documents
+                    if relevant_document(document)
+                ]
 
-                for document in documents:
+                totals["irrelevant_documents"] += (
+                    len(documents) - len(candidates)
+                )
+
+                candidates.sort(
+                    key=document_priority,
+                    reverse=True,
+                )
+
+                print(
+                    f"[SCREENING] {len(candidates)} "
+                    "documents eligible for AI"
+                )
+
+                partial = len(candidates) > MAX_AI_PER_SOURCE
+
+                for document in candidates[:MAX_AI_PER_SOURCE]:
 
                     if totals["ai_requests"] >= MAX_AI_REQUESTS:
                         partial = True
                         break
+
+                    if last_ai_request is not None:
+
+                        remaining = AI_REQUEST_DELAY - (
+                            time.monotonic() - last_ai_request
+                        )
+
+                        if remaining > 0:
+
+                            print("[WAIT] Protecting free API quota")
+
+                            time.sleep(remaining)
+
+                    last_ai_request = time.monotonic()
 
                     totals["ai_requests"] += 1
 
@@ -145,13 +216,11 @@ def run_automation():
                         if "Groq rate limit" in str(error):
 
                             totals["rate_limited"] += 1
-                            partial = True
-                            stop_run = True
 
-                            print(
-                                "[LIMIT] Pausing automation "
-                                "to protect API quota"
-                            )
+                            stop_run = True
+                            partial = True
+
+                            print("[LIMIT] Automation paused")
 
                             break
 
@@ -160,8 +229,7 @@ def run_automation():
                     for item in items:
 
                         record = validate_opportunity(
-                            item,
-                            document,
+                            item, document
                         )
 
                         if not record:
@@ -170,19 +238,17 @@ def run_automation():
                         stats["found"] += 1
                         totals["found"] += 1
 
-                        verified = verify_opportunity(
-                            record,
-                            document,
-                            item,
+                        record = verify_opportunity(
+                            record, document, item
                         )
 
-                        fingerprint = verified["fingerprint"]
-                        status = verified["status"]
+                        fingerprint = record["fingerprint"]
+                        status = record["status"]
 
-                        previous_status = seen.get(fingerprint)
+                        previous = seen.get(fingerprint)
 
-                        if previous_status and (
-                            previous_status == "published"
+                        if previous and (
+                            previous == "published"
                             or status != "published"
                         ):
 
@@ -192,29 +258,23 @@ def run_automation():
                             continue
 
                         if status == "published":
-
                             totals["verified"] += 1
-
                         else:
-
                             totals["pending"] += 1
 
-                        result = save_opportunity(verified)
+                        result = save_opportunity(record)
 
                         seen[fingerprint] = status
 
                         if result == "added":
-
                             stats["added"] += 1
                             totals["added"] += 1
 
                         elif result == "updated":
-
                             stats["updated"] += 1
                             totals["updated"] += 1
 
                         elif result == "duplicate":
-
                             stats["duplicates"] += 1
                             totals["duplicates"] += 1
 
@@ -232,21 +292,17 @@ def run_automation():
 
                 totals["failed"] += 1
 
-                error_name = type(error).__name__
-
-                print(f"[SOURCE ERROR] {error_name}")
+                print(f"[ERROR] {type(error).__name__}")
 
                 finish_log(
                     log_id,
                     "failed",
-                    error_message=error_name,
+                    error_message=type(error).__name__,
                     **stats,
                 )
 
             finally:
 
-                # Track attempted sources, including failures,
-                # so unavailable websites do not block rotation.
                 update_source_checked(source_id)
 
     finally:
@@ -255,13 +311,12 @@ def run_automation():
 
     print("\n" + "=" * 50)
     print("AUTOMATION SUMMARY")
-    print("=" * 50)
 
     for key, value in totals.items():
 
-        label = key.replace("_", " ").title()
-
-        print(f"{label}: {value}")
+        print(
+            f"{key.replace('_', ' ').title()}: {value}"
+        )
 
     print("=" * 50)
 
