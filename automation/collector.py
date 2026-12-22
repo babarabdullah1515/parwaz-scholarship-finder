@@ -1,41 +1,32 @@
 
 import time
+import socket
+import ipaddress
 import requests
 
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 from config import (
     REQUEST_TIMEOUT,
     REQUEST_DELAY,
-    MAX_RETRIES,
     USER_AGENT,
 )
 
 
 KEYWORDS = (
-    "scholarship",
-    "scholarships",
-    "admission",
-    "admissions",
-    "financial aid",
-    "financial-aid",
-    "funding",
-    "fellowship",
-    "undergraduate",
-    "postgraduate",
-    "apply now",
-    "apply-now",
-    "application",
-    "prospectus",
+    "scholarship", "admission", "financial aid",
+    "financial-aid", "funding", "fellowship",
+    "undergraduate", "postgraduate", "apply now",
+    "apply-now", "application", "prospectus",
+    "mbbs", "bds", "nursing",
 )
 
 MAX_LINKS = 30
 MAX_TEXT_LENGTH = 30000
 MAX_PAGE_BYTES = 5 * 1024 * 1024
+MAX_ROBOTS_BYTES = 512 * 1024
 
 
 class ScholarshipCollector:
@@ -48,76 +39,139 @@ class ScholarshipCollector:
             "Accept": "text/html,application/pdf,*/*",
         })
 
-        retry = Retry(
-            total=MAX_RETRIES,
-            backoff_factor=2,
-            status_forcelist=[
-                429, 500, 502, 503, 504
-            ],
-            allowed_methods=["GET"],
-            raise_on_status=False,
-        )
-
-        self.session.mount(
-            "https://",
-            HTTPAdapter(max_retries=retry)
-        )
-
+        self.allowed_hosts = set()
         self.robots_cache = {}
+        self.last_request = {}
 
-    def is_allowed(self, url):
-        parsed = urlparse(url)
+    def safe_target(self, url):
+        try:
+            parsed = urlparse(url)
 
-        if parsed.scheme not in ("http", "https"):
+            if (
+                parsed.scheme != "https"
+                or parsed.hostname not in self.allowed_hosts
+                or parsed.username
+                or parsed.password
+                or parsed.port not in (None, 443)
+                or "\\" in url
+            ):
+                return False
+
+            addresses = socket.getaddrinfo(
+                parsed.hostname, 443,
+                type=socket.SOCK_STREAM,
+            )
+
+            return bool(addresses) and all(
+                ipaddress.ip_address(
+                    address[4][0]
+                ).is_global
+                for address in addresses
+            )
+
+        except (ValueError, OSError):
             return False
 
-        base_url = f"{parsed.scheme}://{parsed.netloc}"
+    def wait_for_request(self, host, delay):
+        previous = self.last_request.get(host, 0)
+        remaining = delay - (time.monotonic() - previous)
 
-        if base_url not in self.robots_cache:
-            robots_url = urljoin(base_url, "/robots.txt")
+        if remaining > 0:
+            time.sleep(remaining)
+
+        self.last_request[host] = time.monotonic()
+
+    def is_allowed(self, url):
+
+        if not self.safe_target(url):
+            return False
+
+        parsed = urlparse(url)
+        host = parsed.hostname
+        base = f"https://{host}"
+
+        if base not in self.robots_cache:
 
             try:
-                response = self.session.get(
-                    robots_url,
+                self.wait_for_request(host, REQUEST_DELAY)
+
+                with self.session.get(
+                    base + "/robots.txt",
                     timeout=REQUEST_TIMEOUT,
-                )
+                    allow_redirects=False,
+                    stream=True,
+                ) as response:
 
-                if response.status_code == 200:
-                    parser = RobotFileParser()
-                    parser.set_url(robots_url)
-                    parser.parse(
-                        response.text.splitlines()
-                    )
-                    self.robots_cache[base_url] = parser
+                    if response.status_code in (404, 410):
+                        self.robots_cache[base] = True
 
-                elif response.status_code in (404, 410):
-                    self.robots_cache[base_url] = True
+                    elif response.status_code == 200:
 
-                else:
-                    return False
+                        content = bytearray()
+
+                        for chunk in response.iter_content(8192):
+                            content.extend(chunk)
+
+                            if len(content) > MAX_ROBOTS_BYTES:
+                                return False
+
+                        if b"<html" in content[:500].lower():
+                            return False
+
+                        parser = RobotFileParser()
+                        parser.set_url(base + "/robots.txt")
+                        parser.parse(
+                            content.decode(
+                                "utf-8", errors="replace"
+                            ).splitlines()
+                        )
+
+                        self.robots_cache[base] = parser
+
+                    else:
+                        return False
 
             except requests.RequestException:
                 return False
 
-        parser = self.robots_cache[base_url]
+        parser = self.robots_cache[base]
+        delay = REQUEST_DELAY
 
-        if parser is True:
-            return True
+        if parser is not True:
 
-        return parser.can_fetch(USER_AGENT, url)
+            if not parser.can_fetch(USER_AGENT, url):
+                return False
+
+            delay = max(
+                delay,
+                parser.crawl_delay(USER_AGENT) or 0,
+            )
+
+            rate = parser.request_rate(USER_AGENT)
+
+            if rate and rate.requests:
+                delay = max(
+                    delay,
+                    rate.seconds / rate.requests,
+                )
+
+        if delay > 60:
+            return False
+
+        self.wait_for_request(host, delay)
+        return True
 
     def fetch_page(self, url):
+
         current_url = url
 
         for _ in range(6):
 
             if not self.is_allowed(current_url):
-                print(f"[BLOCKED] {current_url}")
+                print("[BLOCKED] URL or robots restriction")
                 return None
 
             try:
-                time.sleep(REQUEST_DELAY)
-
                 with self.session.get(
                     current_url,
                     timeout=REQUEST_TIMEOUT,
@@ -126,9 +180,7 @@ class ScholarshipCollector:
                 ) as response:
 
                     if response.is_redirect:
-                        location = response.headers.get(
-                            "Location"
-                        )
+                        location = response.headers.get("Location")
 
                         if not location:
                             return None
@@ -149,13 +201,11 @@ class ScholarshipCollector:
 
                     content = bytearray()
 
-                    for chunk in response.iter_content(
-                        chunk_size=8192
-                    ):
+                    for chunk in response.iter_content(8192):
+
                         content.extend(chunk)
 
                         if len(content) > MAX_PAGE_BYTES:
-                            print("[SKIPPED] Page too large")
                             return None
 
                     return {
@@ -164,15 +214,13 @@ class ScholarshipCollector:
                     }
 
             except requests.RequestException as error:
-                print(
-                    f"[ERROR] {current_url} - "
-                    f"{type(error).__name__}"
-                )
+                print(f"[ERROR] {type(error).__name__}")
                 return None
 
         return None
 
     def extract_links(self, html, base_url):
+
         soup = BeautifulSoup(html, "html.parser")
         links = []
         seen = set()
@@ -184,44 +232,39 @@ class ScholarshipCollector:
             if not href or href.startswith("#"):
                 continue
 
-            text = anchor.get_text(
-                " ", strip=True
-            )
+            title = anchor.get_text(" ", strip=True)
 
-            full_url = urljoin(base_url, href)
-            full_url = full_url.split("#")[0]
+            url = urljoin(
+                base_url, href
+            ).split("#")[0]
 
-            parsed = urlparse(full_url)
-
-            if parsed.scheme not in ("http", "https"):
+            try:
+                parsed = urlparse(url)
+            except ValueError:
                 continue
 
-            if parsed.netloc != urlparse(base_url).netloc:
+            if (
+                parsed.scheme != "https"
+                or parsed.hostname not in self.allowed_hosts
+                or parsed.username
+                or parsed.password
+            ):
                 continue
 
-            searchable = (
-                text + " " + full_url
-            ).lower()
-
-            relevant = any(
-                keyword in searchable
-                for keyword in KEYWORDS
-            )
-
-            if not relevant:
+            if url in seen:
                 continue
 
-            if full_url in seen:
+            searchable = (title + " " + url).lower()
+
+            if not any(k in searchable for k in KEYWORDS):
                 continue
 
-            seen.add(full_url)
+            seen.add(url)
 
             links.append({
-                "title": text,
-                "url": full_url,
-                "is_pdf": parsed.path.lower().endswith(
-                    ".pdf"
-                ),
+                "title": title,
+                "url": url,
+                "is_pdf": parsed.path.lower().endswith(".pdf"),
             })
 
             if len(links) >= MAX_LINKS:
@@ -230,47 +273,46 @@ class ScholarshipCollector:
         return links
 
     def extract_text(self, html):
+
         soup = BeautifulSoup(html, "html.parser")
 
         for element in soup([
-            "script",
-            "style",
-            "noscript",
-            "nav",
-            "footer",
+            "script", "style", "noscript", "nav", "footer",
         ]):
             element.decompose()
 
         text = soup.get_text(" ", strip=True)
-        text = " ".join(text.split())
 
-        return text[:MAX_TEXT_LENGTH]
+        return " ".join(text.split())[:MAX_TEXT_LENGTH]
 
     def collect_source(self, source):
-        name = source["name"]
-        url = source["url"]
 
-        print(f"[COLLECTING] {name}")
+        host = urlparse(source["url"]).hostname
 
-        page = self.fetch_page(url)
+        if not host:
+            return None
+
+        self.allowed_hosts = {host}
+
+        if host.startswith("www."):
+            self.allowed_hosts.add(host[4:])
+        else:
+            self.allowed_hosts.add("www." + host)
+
+        page = self.fetch_page(source["url"])
 
         if not page:
             return None
 
-        links = self.extract_links(
-            page["html"],
-            page["url"],
-        )
-
-        text = self.extract_text(page["html"])
-
         return {
             "source_id": source["id"],
-            "source_name": name,
+            "source_name": source["name"],
             "source_url": page["url"],
             "country": source.get("country"),
-            "content": text,
-            "relevant_links": links,
+            "content": self.extract_text(page["html"]),
+            "relevant_links": self.extract_links(
+                page["html"], page["url"]
+            ),
         }
 
     def close(self):
