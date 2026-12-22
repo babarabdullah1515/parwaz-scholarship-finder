@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - development
-      paths:
+    paths:
       - '.github/workflows/test-sources.yml'
       - 'automation/**'
 
@@ -33,4 +33,4 @@ jobs:
         env:
           PARWAZ_DB_PASSWORD: ${{ secrets.PARWAZ_DB_PASSWORD }}
           DRY_RUN: 'true'
-        run: python automation/test_sources.py
+        run: python -u automation/test_sources.py
