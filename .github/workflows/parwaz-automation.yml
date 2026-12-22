@@ -1,0 +1,55 @@
+
+name: Parwaz AI Daily Automation
+
+on:
+  workflow_dispatch:
+
+  # Enable daily schedule after final testing.
+  # schedule:
+  #   - cron: '0 1 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parwaz-automation
+  cancel-in-progress: false
+
+jobs:
+  discover-opportunities:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install automation dependencies
+        run: |
+          pip install -r automation/requirements.txt
+
+      - name: Run Parwaz AI automation
+        env:
+          PARWAZ_DB_PASSWORD: ${{ secrets.PARWAZ_DB_PASSWORD }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: openai/gpt-oss-120b
+          DRY_RUN: 'true'
+          MAX_SOURCES: '3'
+          MAX_AI_REQUESTS: '10'
+        run: |
+          python -u automation/main.py
+
+      - name: Check expired opportunities
+        env:
+          PARWAZ_DB_PASSWORD: ${{ secrets.PARWAZ_DB_PASSWORD }}
+          DRY_RUN: 'true'
+        run: |
+          python -u automation/expiry.py
