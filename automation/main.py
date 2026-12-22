@@ -82,7 +82,7 @@ def run_automation():
         )
     )
 
-    if DRY_RUN and os.getenv("SOURCE_IDS"):
+    if os.getenv("SOURCE_IDS"):
 
         ids = {
             int(value.strip())
