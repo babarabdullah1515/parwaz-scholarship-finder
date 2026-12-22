@@ -19,7 +19,7 @@ concurrency:
 jobs:
   discover-opportunities:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -33,14 +33,60 @@ jobs:
       - name: Install dependencies
         run: pip install -r automation/requirements.txt
 
+      - name: Check Python syntax
+        run: python -m compileall -q automation app.py
+
+      - name: Test verification rules
+        env:
+          PYTHONPATH: automation
+        run: |
+          python - <<'PY'
+          from datetime import date, timedelta
+          from verification import verify_opportunity
+
+          deadline = (date.today() + timedelta(days=30)).isoformat()
+
+          evidence = (
+              "Parwaz Test Scholarship. "
+              "Applications are open. "
+              f"Application deadline: {deadline}."
+          )
+
+          document = {
+              "url": "https://example.org/test",
+              "content": evidence,
+          }
+
+          record = {
+              "title": "Parwaz Test Scholarship",
+              "deadline": deadline,
+              "official_url": document["url"],
+          }
+
+          item = {"evidence": evidence}
+
+          result = verify_opportunity(record, document, item)
+          assert result["status"] == "published"
+
+          invalid = verify_opportunity(
+              record, document, {"evidence": "Fake evidence"}
+          )
+
+          assert invalid["status"] == "pending"
+
+          print("Verification rules test passed.")
+          PY
+
       - name: Run Parwaz AI automation
         env:
           PARWAZ_DB_PASSWORD: ${{ secrets.PARWAZ_DB_PASSWORD }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_MODEL: openai/gpt-oss-120b
           DRY_RUN: 'true'
-          MAX_SOURCES: '6'
-          MAX_AI_REQUESTS: '10'
+          ENABLE_PUBLICATION: 'false'
+          SOURCE_IDS: '7,19,20'
+          MAX_SOURCES: '3'
+          MAX_AI_REQUESTS: '6'
         run: python -u automation/main.py
 
       - name: Check expired opportunities
