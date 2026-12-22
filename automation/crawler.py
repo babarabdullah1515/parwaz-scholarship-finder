@@ -1,12 +1,42 @@
 
-from urllib.parse import urlparse
+import heapq
+import itertools
+
+from datetime import date
+from urllib.parse import urlparse, urljoin
+from bs4 import BeautifulSoup
 
 from collector import ScholarshipCollector
 from pdf_extractor import extract_pdf
 
 
-MAX_LINKS_PER_SOURCE = 5
-MAX_DOCUMENTS_PER_SOURCE = 6
+MAX_DOCUMENTS = 9
+MAX_FETCHES = 12
+MAX_DEPTH = 2
+
+HIGH_PRIORITY = (
+    "admission notice",
+    "admission-notice",
+    "admission_notice",
+    "announcement",
+    "advertisement",
+    "admissions open",
+    "applications invited",
+    "scholarship",
+    "deadline",
+    "apply",
+)
+
+LOW_PRIORITY = (
+    "curriculum",
+    "study guide",
+    "studyguides",
+    "faq",
+    "regulations",
+    "academic-calendar",
+    "faculty",
+    "e-learning",
+)
 
 
 class OpportunityCrawler:
@@ -14,60 +44,184 @@ class OpportunityCrawler:
     def __init__(self):
         self.collector = ScholarshipCollector()
 
+    def priority(self, link):
+
+        text = (
+            link.get("title", "") + " "
+            + link.get("url", "")
+        ).lower()
+
+        score = 0
+
+        for keyword in HIGH_PRIORITY:
+            if keyword in text:
+                score += 10
+
+        for keyword in LOW_PRIORITY:
+            if keyword in text:
+                score -= 15
+
+        if str(date.today().year) in text:
+            score += 8
+
+        if str(date.today().year + 1) in text:
+            score += 8
+
+        if link.get("is_pdf"):
+            score += 5
+
+        return score
+
+    def discover_notice_links(self, html, base_url):
+
+        links = self.collector.extract_links(
+            html, base_url
+        )
+
+        soup = BeautifulSoup(html, "html.parser")
+
+        for anchor in soup.find_all("a", href=True):
+
+            title = anchor.get_text(" ", strip=True)
+
+            url = urljoin(
+                base_url, anchor["href"]
+            ).split("#")[0]
+
+            try:
+                parsed = urlparse(url)
+            except ValueError:
+                continue
+
+            if (
+                parsed.scheme != "https"
+                or parsed.hostname
+                not in self.collector.allowed_hosts
+            ):
+                continue
+
+            text = (title + " " + url).lower()
+
+            is_pdf = parsed.path.lower().endswith(".pdf")
+
+            if is_pdf or any(
+                word in text for word in HIGH_PRIORITY
+            ):
+
+                links.append({
+                    "title": title,
+                    "url": url,
+                    "is_pdf": is_pdf,
+                })
+
+        return links
+
     def crawl_source(self, source):
 
         documents = []
         visited = set()
+        queued = set()
+        queue = []
+        counter = itertools.count()
+        fetches = 0
 
         print(f"\n[CRAWLING] {source['name']}")
 
-        result = self.collector.collect_source(source)
+        root = self.collector.collect_source(source)
 
-        if not result:
-            print("[FAILED] Source unavailable")
+        if not root:
             return documents
 
-        source_url = result["source_url"]
-        source_host = urlparse(source_url).hostname
+        visited.add(root["source_url"].rstrip("/"))
 
-        visited.add(source_url)
+        def add_document(url, title, content, kind):
 
-        if result["content"]:
+            if not content:
+                return
+
             documents.append({
                 "source_id": source["id"],
                 "source_name": source["name"],
                 "country": source.get("country"),
-                "url": source_url,
-                "title": source["name"],
-                "content": result["content"],
-                "content_type": "html",
+                "url": url,
+                "title": title,
+                "content": content,
+                "content_type": kind,
             })
 
-        links = result["relevant_links"]
+        def enqueue(links, depth):
 
-        print(f"[FOUND] {len(links)} relevant links")
+            if depth > MAX_DEPTH:
+                return
 
-        for link in links[:MAX_LINKS_PER_SOURCE]:
+            for link in links:
 
-            if len(documents) >= MAX_DOCUMENTS_PER_SOURCE:
-                break
+                url = link["url"]
+
+                try:
+                    parsed = urlparse(url)
+                except ValueError:
+                    continue
+
+                if (
+                    parsed.scheme != "https"
+                    or parsed.hostname
+                    not in self.collector.allowed_hosts
+                    or parsed.username
+                    or parsed.password
+                ):
+                    continue
+
+                key = url.rstrip("/")
+
+                if key in visited or key in queued:
+                    continue
+
+                path = parsed.path.lower()
+
+                if path.endswith((
+                    ".doc", ".docx", ".zip",
+                    ".jpg", ".png", ".xlsx"
+                )):
+                    continue
+
+                queued.add(key)
+
+                heapq.heappush(
+                    queue,
+                    (
+                        -self.priority(link),
+                        depth,
+                        next(counter),
+                        link,
+                    )
+                )
+
+        add_document(
+            root["source_url"],
+            source["name"],
+            root["content"],
+            "html",
+        )
+
+        enqueue(root["relevant_links"], 1)
+
+        while (
+            queue
+            and len(documents) < MAX_DOCUMENTS
+            and fetches < MAX_FETCHES
+        ):
+
+            _, depth, _, link = heapq.heappop(queue)
 
             url = link["url"]
+            key = url.rstrip("/")
 
-            if url in visited:
+            if key in visited:
                 continue
 
-            visited.add(url)
-
-            parsed = urlparse(url)
-
-            if parsed.scheme != "https":
-                print("[SKIPPED] Insecure URL")
-                continue
-
-            if parsed.hostname != source_host:
-                print("[SKIPPED] External domain")
-                continue
+            visited.add(key)
+            fetches += 1
 
             try:
 
@@ -76,75 +230,70 @@ class OpportunityCrawler:
                     print(f"[PDF] {url}")
 
                     pdf = extract_pdf(
-                        url,
-                        self.collector,
+                        url, self.collector
                     )
 
                     if not pdf:
                         continue
 
-                    final_url = pdf["url"]
-                    content = pdf["content"]
-                    content_type = "pdf"
+                    add_document(
+                        pdf["url"],
+                        link["title"],
+                        pdf["content"],
+                        "pdf",
+                    )
 
                 else:
 
-                    print(f"[PAGE] {url}")
+                    print(f"[NOTICE PAGE] {url}")
 
                     page = self.collector.fetch_page(url)
 
                     if not page:
                         continue
 
-                    final_url = page["url"]
+                    final_key = page["url"].rstrip("/")
+
+                    if (
+                        final_key != key
+                        and final_key in visited
+                    ):
+                        continue
+
+                    visited.add(final_key)
 
                     content = self.collector.extract_text(
                         page["html"]
                     )
 
-                    content_type = "html"
+                    add_document(
+                        page["url"],
+                        link["title"],
+                        content,
+                        "html",
+                    )
 
-                final_parsed = urlparse(final_url)
+                    if depth < MAX_DEPTH:
 
-                if (
-                    final_parsed.scheme != "https"
-                    or final_parsed.hostname != source_host
-                ):
-                    print("[SKIPPED] External redirect")
-                    continue
+                        child_links = (
+                            self.discover_notice_links(
+                                page["html"],
+                                page["url"],
+                            )
+                        )
 
-                if not content:
-                    continue
-
-                if any(
-                    doc["url"] == final_url
-                    for doc in documents
-                ):
-                    continue
-
-                visited.add(final_url)
-
-                documents.append({
-                    "source_id": source["id"],
-                    "source_name": source["name"],
-                    "country": source.get("country"),
-                    "url": final_url,
-                    "title": link["title"],
-                    "content": content,
-                    "content_type": content_type,
-                })
-
-                print("[SUCCESS] Document collected")
+                        enqueue(child_links, depth + 1)
 
             except Exception as error:
+
                 print(
                     f"[CRAWLER ERROR] "
                     f"{type(error).__name__}"
                 )
 
         print(
-            f"[COMPLETE] {source['name']} - "
-            f"{len(documents)} documents collected"
+            f"[COMPLETE] {len(documents)} "
+            "documents collected"
         )
 
         return documents
