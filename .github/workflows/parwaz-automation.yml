@@ -19,7 +19,7 @@ concurrency:
 jobs:
   discover-opportunities:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -36,12 +36,13 @@ jobs:
       - name: Check Python syntax
         run: python -m compileall -q automation app.py
 
-      - name: Test verification rules
+      - name: Test smart screening
         env:
           PYTHONPATH: automation
         run: |
           python - <<'PY'
           from datetime import date, timedelta
+          from main import relevant_document
           from verification import verify_opportunity
 
           deadline = (date.today() + timedelta(days=30)).isoformat()
@@ -57,24 +58,26 @@ jobs:
               "content": evidence,
           }
 
+          assert relevant_document(document)
+          assert not relevant_document({
+              "content": "General university information"
+          })
+
           record = {
               "title": "Parwaz Test Scholarship",
               "deadline": deadline,
               "official_url": document["url"],
           }
 
-          item = {"evidence": evidence}
+          assert verify_opportunity(
+              record, document, {"evidence": evidence}
+          )["status"] == "published"
 
-          result = verify_opportunity(record, document, item)
-          assert result["status"] == "published"
-
-          invalid = verify_opportunity(
+          assert verify_opportunity(
               record, document, {"evidence": "Fake evidence"}
-          )
+          )["status"] == "pending"
 
-          assert invalid["status"] == "pending"
-
-          print("Verification rules test passed.")
+          print("Smart screening and verification tests passed.")
           PY
 
       - name: Run Parwaz AI automation
@@ -84,8 +87,8 @@ jobs:
           GROQ_MODEL: openai/gpt-oss-120b
           DRY_RUN: 'true'
           ENABLE_PUBLICATION: 'false'
-          SOURCE_IDS: '7,19,20'
-          MAX_SOURCES: '3'
+          SOURCE_IDS: '4,7,19,20,21,22'
+          MAX_SOURCES: '6'
           MAX_AI_REQUESTS: '6'
         run: python -u automation/main.py
 
