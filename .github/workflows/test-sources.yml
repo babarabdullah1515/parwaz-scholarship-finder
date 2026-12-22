@@ -1,5 +1,5 @@
 
-name: Parwaz AI Source Testing
+name: Parwaz AI Collector Testing
 
 on:
   push:
@@ -7,15 +7,16 @@ on:
       - development
     paths:
       - '.github/workflows/test-sources.yml'
-      - 'automation/**'
+      - 'automation/collector.py'
+      - 'automation/test_collector.py'
 
 permissions:
   contents: read
 
 jobs:
-  test-sources:
+  test-collector:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -29,8 +30,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r automation/requirements.txt
 
-      - name: Test database and sources
+      - name: Test collector engine
         env:
           PARWAZ_DB_PASSWORD: ${{ secrets.PARWAZ_DB_PASSWORD }}
           DRY_RUN: 'true'
-        run: python -u automation/test_sources.py
+        run: python -u automation/test_collector.py
