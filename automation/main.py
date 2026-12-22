@@ -8,6 +8,7 @@ from database import (
     start_log,
     finish_log,
     update_source_checked,
+    ENABLE_PUBLICATION,
 )
 from crawler import OpportunityCrawler
 from ai_extractor import AIExtractor
@@ -29,10 +30,12 @@ def run_automation():
     print("=" * 50)
     print("PARWAZ AI 2.0 AUTOMATION ENGINE")
     print(f"Dry run: {DRY_RUN}")
+    print(f"Publication enabled: {ENABLE_PUBLICATION}")
     print("=" * 50)
 
     sources = get_active_sources()
 
+    # Check the least recently attempted sources first.
     sources.sort(
         key=lambda source: (
             source.get("last_checked_at") is not None,
@@ -40,6 +43,20 @@ def run_automation():
             source["id"],
         )
     )
+
+    # Optional targeted testing without database writes.
+    if DRY_RUN and os.getenv("SOURCE_IDS"):
+
+        selected_ids = {
+            int(value.strip())
+            for value in os.getenv("SOURCE_IDS").split(",")
+            if value.strip()
+        }
+
+        sources = [
+            source for source in sources
+            if source["id"] in selected_ids
+        ]
 
     sources = sources[:MAX_SOURCES]
 
@@ -57,13 +74,18 @@ def run_automation():
         "pending": 0,
         "failed": 0,
         "ai_requests": 0,
+        "rate_limited": 0,
     }
 
-    seen = set()
+    seen = {}
+    stop_run = False
 
     try:
 
         for source in sources:
+
+            if stop_run:
+                break
 
             if totals["ai_requests"] >= MAX_AI_REQUESTS:
                 print("[LIMIT] AI request budget reached")
@@ -114,7 +136,26 @@ def run_automation():
 
                     totals["ai_requests"] += 1
 
-                    items = extractor.extract(document)
+                    try:
+
+                        items = extractor.extract(document)
+
+                    except RuntimeError as error:
+
+                        if "Groq rate limit" in str(error):
+
+                            totals["rate_limited"] += 1
+                            partial = True
+                            stop_run = True
+
+                            print(
+                                "[LIMIT] Pausing automation "
+                                "to protect API quota"
+                            )
+
+                            break
+
+                        raise
 
                     for item in items:
 
@@ -129,22 +170,28 @@ def run_automation():
                         stats["found"] += 1
                         totals["found"] += 1
 
-                        fingerprint = record["fingerprint"]
-
-                        if fingerprint in seen:
-
-                            stats["duplicates"] += 1
-                            totals["duplicates"] += 1
-
-                            continue
-
                         verified = verify_opportunity(
                             record,
                             document,
                             item,
                         )
 
-                        if verified["status"] == "published":
+                        fingerprint = verified["fingerprint"]
+                        status = verified["status"]
+
+                        previous_status = seen.get(fingerprint)
+
+                        if previous_status and (
+                            previous_status == "published"
+                            or status != "published"
+                        ):
+
+                            stats["duplicates"] += 1
+                            totals["duplicates"] += 1
+
+                            continue
+
+                        if status == "published":
 
                             totals["verified"] += 1
 
@@ -152,14 +199,9 @@ def run_automation():
 
                             totals["pending"] += 1
 
-                        # Publication remains disabled until
-                        # final security and accuracy testing.
-                        verified["status"] = "pending"
-                        verified["verified_at"] = None
-
                         result = save_opportunity(verified)
 
-                        seen.add(fingerprint)
+                        seen[fingerprint] = status
 
                         if result == "added":
 
@@ -176,12 +218,13 @@ def run_automation():
                             stats["duplicates"] += 1
                             totals["duplicates"] += 1
 
-                if not partial:
-                    update_source_checked(source_id)
-
                 finish_log(
                     log_id,
                     "partial" if partial else "success",
+                    error_message=(
+                        "Groq rate limit reached"
+                        if stop_run else None
+                    ),
                     **stats,
                 )
 
@@ -199,6 +242,12 @@ def run_automation():
                     error_message=error_name,
                     **stats,
                 )
+
+            finally:
+
+                # Track attempted sources, including failures,
+                # so unavailable websites do not block rotation.
+                update_source_checked(source_id)
 
     finally:
 
