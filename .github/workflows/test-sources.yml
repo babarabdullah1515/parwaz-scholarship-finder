@@ -1,0 +1,37 @@
+
+name: Parwaz AI Collector Testing
+
+on:
+  push:
+    branches:
+      - development
+    paths:
+      - '.github/workflows/test-sources.yml'
+      - 'automation/collector.py'
+      - 'automation/test_collector.py'
+
+permissions:
+  contents: read
+
+jobs:
+  test-collector:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r automation/requirements.txt
+
+      - name: Test collector engine
+        env:
+          PARWAZ_DB_PASSWORD: ${{ secrets.PARWAZ_DB_PASSWORD }}
+          DRY_RUN: 'true'
+        run: python -u automation/test_collector.py
