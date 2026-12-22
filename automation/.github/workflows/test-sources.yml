@@ -1,0 +1,35 @@
+
+name: Parwaz AI Source Testing
+
+on:
+  push:
+    branches:
+      - development
+    paths:
+      - '.github/workflows/test-sources.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r automation/requirements.txt
+
+      - name: Test database and sources
+        env:
+          PARWAZ_DB_PASSWORD: ${{ secrets.PARWAZ_DB_PASSWORD }}
+          DRY_RUN: 'true'
+        run: python automation/test_sources.py
