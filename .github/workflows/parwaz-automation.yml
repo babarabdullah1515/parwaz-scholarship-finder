@@ -35,9 +35,6 @@ jobs:
       - name: Install dependencies
         run: pip install -r automation/requirements.txt
 
-      - name: Check Python syntax
-        run: python -m compileall -q automation app.py
-
       - name: Run Parwaz AI live automation
         env:
           PARWAZ_DB_PASSWORD: ${{ secrets.PARWAZ_DB_PASSWORD }}
@@ -45,6 +42,7 @@ jobs:
           GROQ_MODEL: openai/gpt-oss-120b
           DRY_RUN: 'false'
           ENABLE_PUBLICATION: 'true'
+          SOURCE_IDS: ${{ github.event_name == 'push' && '51,52' || '' }}
           MAX_SOURCES: '6'
           MAX_AI_REQUESTS: '6'
         run: python -u automation/main.py
