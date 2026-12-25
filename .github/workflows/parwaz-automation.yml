@@ -10,6 +10,7 @@ on:
       - development
     paths:
       - '.github/workflows/parwaz-automation.yml'
+      - 'automation/**'
 
 permissions:
   contents: read
