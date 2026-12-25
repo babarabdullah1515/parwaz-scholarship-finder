@@ -1,6 +1,7 @@
 
 import heapq
 import itertools
+import re
 
 from datetime import date
 from urllib.parse import urlparse, urljoin
@@ -18,13 +19,19 @@ HIGH_PRIORITY = (
     "admission notice",
     "admission-notice",
     "admission_notice",
-    "announcement",
-    "advertisement",
     "admissions open",
+    "admission open",
+    "admissions-open",
+    "admission-open",
     "applications invited",
+    "call for applications",
     "scholarship",
+    "advertisement",
+    "announcement",
     "deadline",
     "apply",
+    "date extended",
+    "date-extended",
 )
 
 LOW_PRIORITY = (
@@ -36,6 +43,32 @@ LOW_PRIORITY = (
     "academic-calendar",
     "faculty",
     "e-learning",
+    "prospectus",
+    "fee structure",
+    "student affairs",
+    "student_affairs",
+)
+
+IRRELEVANT = (
+    "merit list",
+    "merit-list",
+    "merit_list",
+    "selected candidates",
+    "selected-candidates",
+    "test result",
+    "test-result",
+    "research topic",
+    "research-topic",
+    "research-title",
+    "research_title",
+    "research-batch",
+    "organizational-chart",
+    "history-book",
+    "history book",
+    "call-letter",
+    "call letter",
+    "date sheet",
+    "date-sheet",
 )
 
 
@@ -44,28 +77,55 @@ class OpportunityCrawler:
     def __init__(self):
         self.collector = ScholarshipCollector()
 
-    def priority(self, link):
+    def link_text(self, link):
 
-        text = (
-            link.get("title", "") + " "
-            + link.get("url", "")
+        return (
+            (link.get("title") or "") + " "
+            + (link.get("url") or "")
         ).lower()
 
+    def is_irrelevant(self, link):
+
+        text = self.link_text(link)
+
+        return any(
+            keyword in text
+            for keyword in IRRELEVANT
+        )
+
+    def priority(self, link):
+
+        text = self.link_text(link)
         score = 0
 
         for keyword in HIGH_PRIORITY:
             if keyword in text:
-                score += 10
+                score += 20
 
         for keyword in LOW_PRIORITY:
             if keyword in text:
                 score -= 15
 
-        if str(date.today().year) in text:
-            score += 8
+        if self.is_irrelevant(link):
+            score -= 100
 
-        if str(date.today().year + 1) in text:
-            score += 8
+        current_year = date.today().year
+
+        years = {
+            int(year)
+            for year in re.findall(
+                r"(?<!\d)20\d{2}(?!\d)", text
+            )
+        }
+
+        if current_year in years:
+            score += 20
+
+        if current_year + 1 in years:
+            score += 25
+
+        if years and max(years) < current_year:
+            score -= 35
 
         if link.get("is_pdf"):
             score += 5
@@ -74,8 +134,10 @@ class OpportunityCrawler:
 
     def discover_notice_links(self, html, base_url):
 
-        links = self.collector.extract_links(
-            html, base_url
+        links = list(
+            self.collector.extract_links(
+                html, base_url
+            ) or []
         )
 
         soup = BeautifulSoup(html, "html.parser")
@@ -97,6 +159,8 @@ class OpportunityCrawler:
                 parsed.scheme != "https"
                 or parsed.hostname
                 not in self.collector.allowed_hosts
+                or parsed.username
+                or parsed.password
             ):
                 continue
 
@@ -104,15 +168,19 @@ class OpportunityCrawler:
 
             is_pdf = parsed.path.lower().endswith(".pdf")
 
+            link = {
+                "title": title,
+                "url": url,
+                "is_pdf": is_pdf,
+            }
+
+            if self.is_irrelevant(link):
+                continue
+
             if is_pdf or any(
                 word in text for word in HIGH_PRIORITY
             ):
-
-                links.append({
-                    "title": title,
-                    "url": url,
-                    "is_pdf": is_pdf,
-                })
+                links.append(link)
 
         return links
 
@@ -127,12 +195,25 @@ class OpportunityCrawler:
 
         print(f"\n[CRAWLING] {source['name']}")
 
+        registered_url = (
+            source.get("url")
+            or source.get("source_url")
+            or source.get("website_url")
+        )
+
+        if registered_url:
+            print(f"[REGISTERED SOURCE] {registered_url}")
+
         root = self.collector.collect_source(source)
 
         if not root:
             return documents
 
-        visited.add(root["source_url"].rstrip("/"))
+        root_url = root["source_url"]
+
+        print(f"[ROOT DOCUMENT] {root_url}")
+
+        visited.add(root_url.rstrip("/"))
 
         def add_document(url, title, content, kind):
 
@@ -149,6 +230,11 @@ class OpportunityCrawler:
                 "content_type": kind,
             })
 
+            print(
+                f"[DOCUMENT COLLECTED] "
+                f"{kind.upper()} | {url}"
+            )
+
         def enqueue(links, depth):
 
             if depth > MAX_DEPTH:
@@ -156,7 +242,10 @@ class OpportunityCrawler:
 
             for link in links:
 
-                url = link["url"]
+                url = link.get("url")
+
+                if not url:
+                    continue
 
                 try:
                     parsed = urlparse(url)
@@ -181,8 +270,13 @@ class OpportunityCrawler:
 
                 if path.endswith((
                     ".doc", ".docx", ".zip",
-                    ".jpg", ".png", ".xlsx"
+                    ".jpg", ".jpeg", ".png",
+                    ".xlsx", ".mp4", ".webp"
                 )):
+                    continue
+
+                if self.is_irrelevant(link):
+                    print(f"[FILTERED LINK] {url}")
                     continue
 
                 queued.add(key)
@@ -197,14 +291,15 @@ class OpportunityCrawler:
                     )
                 )
 
+        # Registered root document remains first.
         add_document(
-            root["source_url"],
+            root_url,
             source["name"],
             root["content"],
             "html",
         )
 
-        enqueue(root["relevant_links"], 1)
+        enqueue(root.get("relevant_links") or [], 1)
 
         while (
             queue
@@ -225,7 +320,7 @@ class OpportunityCrawler:
 
             try:
 
-                if link["is_pdf"]:
+                if link.get("is_pdf"):
 
                     print(f"[PDF] {url}")
 
@@ -238,7 +333,7 @@ class OpportunityCrawler:
 
                     add_document(
                         pdf["url"],
-                        link["title"],
+                        link.get("title") or source["name"],
                         pdf["content"],
                         "pdf",
                     )
@@ -268,7 +363,7 @@ class OpportunityCrawler:
 
                     add_document(
                         page["url"],
-                        link["title"],
+                        link.get("title") or source["name"],
                         content,
                         "html",
                     )
@@ -288,7 +383,7 @@ class OpportunityCrawler:
 
                 print(
                     f"[CRAWLER ERROR] "
-                    f"{type(error).__name__}"
+                    f"{type(error).__name__} | {url}"
                 )
 
         print(
@@ -300,3 +395,4 @@ class OpportunityCrawler:
 
     def close(self):
         self.collector.close()
+
